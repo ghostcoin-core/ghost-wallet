@@ -460,7 +460,7 @@ describe('a Fill and an Open through the Seal', () => {
       relayCheck: async () => ({ ...base, answer: answerOf(1, challenge) }),
       relayFill: async (...args) => {
         calls.push(['fill', ...args]);
-        return { ...base, answer: answerOf(kindOf.fill, challenge), commitData: hex(stream(5, 430)) };
+        return { ...base, answer: answerOf(kindOf.fill, challenge), commitData: hex(stream(5, 446)) };
       },
       relayFillConfirm: async (...args) => {
         calls.push(['confirm', ...args]);
@@ -481,7 +481,7 @@ describe('a Fill and an Open through the Seal', () => {
     const { nfc, calls, challenge } = sealNative();
     const filled = await fillWithSeal(SEAL_URL, AMOUNT, '1234', nfc);
     expect(calls).toEqual([['fill', SEAL_URL, expect.any(String), AMOUNT.toString(), '1234']]);
-    expect(filled.commitData).toHaveLength(430);
+    expect(filled.commitData).toHaveLength(446);
     expect(hex(filled.challenge)).toBe(hex(challenge));
     await fillWithSeal(SEAL_URL, AMOUNT, null, nfc);
     expect(calls[1][4]).toBe('');

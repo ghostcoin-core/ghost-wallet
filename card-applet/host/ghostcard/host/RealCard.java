@@ -145,7 +145,7 @@ public final class RealCard {
             double tMake = since(t);
             long fill = Ghost.u32(made, 0);
             byte[] commitment = Arrays.copyOfRange(made, 4, 36);
-            byte[] commitData = Arrays.copyOfRange(made, 36, 466);
+            byte[] commitData = Arrays.copyOfRange(made, 36, 482);
 
             // The writer's Check, as the app runs it right after Make.
             byte[] challenge = rand(32);

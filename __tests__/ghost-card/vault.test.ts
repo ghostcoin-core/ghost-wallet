@@ -62,7 +62,7 @@ class World {
   }
 
   commitData(coin: number): Uint8Array {
-    return new Uint8Array(430).fill(coin);
+    return new Uint8Array(446).fill(coin);
   }
 
   coinOf(bytes: Uint8Array): number {

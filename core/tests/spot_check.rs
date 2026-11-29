@@ -54,22 +54,24 @@ fn rlp_list(fields: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// The hash of spec 05's genesis example: the sealed header's key block.
-const GENESIS_HASH: &str = "039d14f59db29e2e76c8ed76f90b70de42e48f8a67dba060b363501af50e3ba4";
-/// The hash of spec 05's block one example, used as a wrong key.
-const BLOCK_ONE_HASH: &str = "81ca961404b518ee3ded78ebee1c4e23eba18b7c86515b6471e970cfed8538f4";
+/// The hash of spec 05's 23-item genesis example: the sealed header's key block.
+const GENESIS_HASH: &str = "d264783ad6bc9ecb24f05d9b7bff1a20c78daad504f755751f07e19d5ec1bf3d";
+/// The parent hash of `header-block-one-example`: spec 05's 19-item genesis.
+const BLOCK_ONE_PARENT: &str = "039d14f59db29e2e76c8ed76f90b70de42e48f8a67dba060b363501af50e3ba4";
+/// The hash of spec 05's 23-item block one example, used as a wrong key.
+const BLOCK_ONE_HASH: &str = "68eb471fe6875c480f46165f4648587fe54382aeac9e4ef6d92dbb6e2bd45cc4";
 /// The sealed example's difficulty and nonce.
 const SEALED_DIFFICULTY: u64 = 256;
-const SEALED_NONCE: u64 = 109;
+const SEALED_NONCE: u64 = 1317;
 const COIN_TREE_ROOT: usize = 16;
 const MIX_DIGEST: usize = 13;
 
-/// Spec 05's `header-block-one-example` fields, sealed at difficulty 256.
+/// Spec 05's 23-item `header-block-one-example` fields, sealed at difficulty 256.
 fn sealed_fields() -> Vec<Vec<u8>> {
     let mut coinbase = vec![0u8; 20];
     coinbase[18..].copy_from_slice(&[0x04, 0xd2]);
     vec![
-        unhex(GENESIS_HASH),
+        unhex(BLOCK_ONE_PARENT),
         unhex("1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347"),
         coinbase,
         vec![0x11; 32],
@@ -88,6 +90,10 @@ fn sealed_fields() -> Vec<Vec<u8>> {
         unhex("142c6bdf0882396330f9942ddd49df5d860b05a5218dad1ce6ef8e69238b6ec5"),
         unhex("dfc2bf39581c30d2cf1f025586af2f821524daa2e496fea9f950731202f3237a"),
         unhex("f121b372119409a7d6fda684a14ab815c7ef9a07ba48f50ff59ea5fc62d36e4f"),
+        vec![0x55; 32],
+        vec![0x66; 32],
+        vec![0x77; 32],
+        vec![0x88; 32],
     ]
 }
 

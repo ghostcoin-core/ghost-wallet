@@ -84,8 +84,8 @@ export function parseReceipt(raw: unknown): NodeReceipt | null {
   };
 }
 
-/** The block the coin tree is read as of: the tip when it was asked. */
-export type NodeAnchor = { height: number; hash: string; coinTreeRoot: string };
+/** The block the coin tree is read as of: the tip (or requested height) and block 0's hash. */
+export type NodeAnchor = { height: number; hash: string; coinTreeRoot: string; genesisHash?: string };
 
 /** One leaf of a tree page: its commitment, its note, and its salt when the chain shows it. */
 export type NodePageEntry = { leaf: string; note: string; salt?: string };
@@ -416,13 +416,23 @@ export type VanishNode = {
   sendRaw(bytes: string): Promise<string>;
 };
 
-function parseAnchor(raw: unknown): NodeAnchor {
+function parseAnchor(raw: unknown, genesis?: unknown): NodeAnchor {
   const block = (raw ?? {}) as Record<string, unknown>;
-  return {
-    height: Number(quantity(block.number, 'block height')),
-    hash: hash(block.hash, 'block hash'),
-    coinTreeRoot: hash(block.coinTreeRoot, 'coin tree root'),
-  };
+  const height = Number(quantity(block.number, 'block height'));
+  const blockHash = hash(block.hash, 'block hash');
+  const coinTreeRoot = hash(block.coinTreeRoot, 'coin tree root');
+  if (genesis === undefined) {
+    return { height, hash: blockHash, coinTreeRoot, ...(height === 0 ? { genesisHash: blockHash } : {}) };
+  }
+  const g = (genesis ?? {}) as Record<string, unknown>;
+  if (Number(quantity(g.number, 'block height')) !== 0) {
+    throw new Error('the node sent another block than block 0');
+  }
+  const genesisHash = hash(g.hash, 'genesis hash');
+  if (height === 0 && blockHash !== genesisHash) {
+    throw new Error('the node sent inconsistent block 0 hashes');
+  }
+  return { height, hash: blockHash, coinTreeRoot, genesisHash };
 }
 
 /** The node at `url`, through JSON-RPC batches. */
@@ -439,12 +449,26 @@ export function vanishNode(url: string, fetchImpl?: FetchLike): VanishNode {
       return Number(quantity(height, 'block height'));
     },
     async anchor() {
-      const [raw] = await call([['eth_getBlockByNumber', ['latest', false]]]);
-      return parseAnchor(raw);
+      const [raw, genesis] = await call([
+        ['eth_getBlockByNumber', ['latest', false]],
+        ['eth_getBlockByNumber', ['0x0', false]],
+      ]);
+      return parseAnchor(raw, genesis);
     },
     async anchorAt(height) {
-      const [raw] = await call([['eth_getBlockByNumber', [hexQuantity(height), false]]]);
-      const anchor = parseAnchor(raw);
+      if (height === 0) {
+        const [raw] = await call([['eth_getBlockByNumber', ['0x0', false]]]);
+        const anchor = parseAnchor(raw, raw);
+        if (anchor.height !== 0) {
+          throw new Error('the node sent another block than the one asked for');
+        }
+        return anchor;
+      }
+      const [raw, genesis] = await call([
+        ['eth_getBlockByNumber', [hexQuantity(height), false]],
+        ['eth_getBlockByNumber', ['0x0', false]],
+      ]);
+      const anchor = parseAnchor(raw, genesis);
       if (anchor.height !== height) {
         throw new Error('the node sent another block than the one asked for');
       }

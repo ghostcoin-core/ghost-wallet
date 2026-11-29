@@ -49,7 +49,7 @@ fn fill_confirm_check_open_end_to_end() {
     // Fill: only the public commit data and the amount come back.
     let mut s = seal(&journal, &clock, 1);
     let filled = s.fill(&mut card, &fill_request(None), &mut maker).unwrap();
-    assert_eq!(filled.commit_data.len(), 430);
+    assert_eq!(filled.commit_data.len(), 446);
     assert_eq!(filled.amount_wei, AMOUNT);
     let coin = sha3_256(&[&filled.commit_data]);
     assert_eq!(filled.answer.body.kind, AnswerKind::Fill);

@@ -143,7 +143,7 @@ fn every_flow_runs_over_the_routes_with_the_answers_of_the_wire_format() {
     let done = carry(&w.routes, &mut card, start);
     let body = verified(&done.1, challenge);
     let commit_data = from_hex(done.1["commitData"].as_str().expect("a Fill's done carries commitData")).unwrap();
-    assert_eq!(commit_data.len(), 430);
+    assert_eq!(commit_data.len(), 446);
     assert_eq!(
         (body.kind, body.state, body.amount_wei, body.coin, body.binding, body.pin_required),
         (AnswerKind::Fill, CardState::Empty, AMOUNT, sha3_256(&[&commit_data]), sha3_256(&[&commit_data]), true)

@@ -36,11 +36,11 @@ const mockCore = {
   checkKeyWords: jest.fn(() => ({ verdict: 'word-check', position: 0 })),
   prepareVanish: jest.fn((_chainId: bigint, amountWei: string) => {
     mockEvents.push('prepareVanish');
-    return { commitData: new Uint8Array(430).fill(3).buffer, amountWei, commitment: new ArrayBuffer(32) };
+    return { commitData: new Uint8Array(446).fill(3).buffer, amountWei, commitment: new ArrayBuffer(32) };
   }),
   prepareCardVanish: jest.fn((_chainId: bigint, amountWei: string) => {
     mockEvents.push('prepareCardVanish');
-    return { commitData: new Uint8Array(430).fill(3).buffer, amountWei, commitment: new ArrayBuffer(32) };
+    return { commitData: new Uint8Array(446).fill(3).buffer, amountWei, commitment: new ArrayBuffer(32) };
   }),
   takePhantomKeyWords: jest.fn(() => [...mockKeyWords]),
   checkPhantomKeyWord: jest.fn((position: number, word: string) => mockKeyWords[position - 1] === word),

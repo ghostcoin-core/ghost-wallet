@@ -222,16 +222,16 @@ pub fn node_check(nodes: &[&FakeNode]) -> NodeChainCheck {
         .expect("two or more nodes")
 }
 
-/// 430 bytes of version-3 commit data for test coin `label` (fake: the core
-/// reads only its version, its fingerprint and its length).
+/// 446 bytes of version-3 commit data for test coin `label` (fake: the core
+/// reads only its version, its fingerprint, its length and its non-zero tag).
 pub fn test_commit_data(label: u8) -> Vec<u8> {
     let mut data = vec![0x00, 0x03];
     let mut n = 0u32;
-    while data.len() < 430 {
+    while data.len() < 446 {
         data.extend_from_slice(&sha3_256(&[b"test commit data", &[label], &n.to_be_bytes()]));
         n += 1;
     }
-    data.truncate(430);
+    data.truncate(446);
     data
 }
 

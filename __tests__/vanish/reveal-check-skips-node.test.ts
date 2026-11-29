@@ -19,7 +19,7 @@ const RECIPIENT = `0x${'bb'.repeat(20)}`;
 const GENESIS = `0x${'47'.repeat(32)}`;
 const SENT_HASH = `0x${'5e'.repeat(32)}`;
 /** What the node's eth_estimateGas says of every reveal. */
-const INITCODE_REFUSAL = 'max initcode size exceeded: code size 1311066 limit 49152';
+const INITCODE_REFUSAL = 'max initcode size exceeded: code size 1311306 limit 49152';
 
 type Call = { id: number; method: string; params: unknown[] };
 
@@ -116,7 +116,7 @@ function accountTx(): string {
 describe('the check before sending a reveal', () => {
   it('resolves for a 1.3 MB Summon or Claim without calling fetch', async () => {
     const node = fakeNode();
-    await expect(vanishNode(NODE_URL, node.fetch).checkSend(reveal(1_311_066), null)).resolves.toBeUndefined();
+    await expect(vanishNode(NODE_URL, node.fetch).checkSend(reveal(1_311_306), null)).resolves.toBeUndefined();
     expect(node.fetchImpl).not.toHaveBeenCalled();
   });
 

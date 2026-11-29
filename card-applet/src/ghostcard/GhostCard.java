@@ -70,10 +70,10 @@ public final class GhostCard extends Applet implements ExtendedLength {
     private static final short CERT_PART = 512;
 
     private static final short ID_LEN = 16;
-    private static final short CD_LEN = 430;
+    private static final short CD_LEN = 446;
     private static final short NOTE_BODY = 352;
     private static final short MAKE_IN = 52;
-    private static final short MAKE_OUT = 466;
+    private static final short MAKE_OUT = 482;
     private static final short OPEN_OUT = 68;
     private static final short STATEMENT_LEN = 193;
     private static final short SIG_LEN = 2508;
@@ -109,29 +109,29 @@ public final class GhostCard extends Applet implements ExtendedLength {
     private static final short F_DIGEST = 116;
     private static final short F_MARKER = 148;
     private static final short F_CD = 180;
-    private static final short FILL_LEN = 610;
+    private static final short FILL_LEN = 626;
 
     // ---------------- RAM work layout ----------------
 
     // Make
-    private static final short W_CD = 0;       // commit data, 430
-    private static final short W_KEY = 430;    // 0x20 || seed bytes, 33
-    private static final short W_S = 463;
-    private static final short W_R = 495;
-    private static final short W_B = 527;
-    private static final short W_NK = 559;     // note key, then the note nonce: the ChaCha20 key and nonce
-    private static final short W_NONCE = 591;  // 12
-    private static final short W_F = 603;
-    private static final short W_C = 635;
-    private static final short W_M = 667;
-    private static final short W_RAND = 699;
-    private static final short W_WN = 731;     // writer nonce
-    private static final short W_AMT = 763;    // 12
-    private static final short W_CHAIN = 775;  // 8
-    private static final short W_SALT = 783;   // 16
-    private static final short W_DIG = 799;
-    private static final short W_TMP = 831;    // 64
-    private static final short WORK_LEN = 895;
+    private static final short W_CD = 0;       // commit data, 446
+    private static final short W_KEY = 446;    // 0x20 || seed bytes, 33
+    private static final short W_S = 479;
+    private static final short W_R = 511;
+    private static final short W_B = 543;
+    private static final short W_NK = 575;     // note key, then the note nonce: the ChaCha20 key and nonce
+    private static final short W_NONCE = 607;  // 12
+    private static final short W_F = 619;
+    private static final short W_C = 651;
+    private static final short W_M = 683;
+    private static final short W_RAND = 715;
+    private static final short W_WN = 747;     // writer nonce
+    private static final short W_AMT = 779;    // 12
+    private static final short W_CHAIN = 791;  // 8
+    private static final short W_SALT = 799;   // 16
+    private static final short W_DIG = 815;
+    private static final short W_TMP = 847;    // 64
+    private static final short WORK_LEN = 911;
 
     // Check: the statement
     private static final short S_ID = 18;
@@ -173,6 +173,7 @@ public final class GhostCard extends Applet implements ExtendedLength {
     private static final byte[] T_BLINDING = {17, 'g', 'h', 'o', 's', 't', '/', 'b', 'l', 'i', 'n', 'd', 'i', 'n', 'g', '/', 'v', '1'};
     private static final byte[] T_NOTE_KEY = {17, 'g', 'h', 'o', 's', 't', '/', 'n', 'o', 't', 'e', '-', 'k', 'e', 'y', '/', 'v', '1'};
     private static final byte[] T_NOTE_TAG = {17, 'g', 'h', 'o', 's', 't', '/', 'n', 'o', 't', 'e', '-', 't', 'a', 'g', '/', 'v', '1'};
+    private static final byte[] T_NOTE_LOOKUP = {20, 'g', 'h', 'o', 's', 't', '/', 'n', 'o', 't', 'e', '-', 'l', 'o', 'o', 'k', 'u', 'p', '/', 'v', '1'};
     private static final byte[] T_FINGERPRINT = {25, 'g', 'h', 'o', 's', 't', '/', 'c', 'o', 'i', 'n', '-', 'f', 'i', 'n', 'g', 'e', 'r', 'p', 'r', 'i', 'n', 't', '/', 'v', '2'};
     private static final byte[] T_COMMITMENT = {24, 'g', 'h', 'o', 's', 't', '/', 'c', 'o', 'i', 'n', '-', 'c', 'o', 'm', 'm', 'i', 't', 'm', 'e', 'n', 't', '/', 'v', '1'};
     private static final byte[] T_MARKER = {20, 'g', 'h', 'o', 's', 't', '/', 'c', 'o', 'i', 'n', '-', 'm', 'a', 'r', 'k', 'e', 'r', '/', 'v', '2'};
@@ -466,7 +467,7 @@ public final class GhostCard extends Applet implements ExtendedLength {
 
     /**
      * Make: amount 12 || chain id 8 || writer nonce 32.
-     * Answers fill 4 || commitment 32 || commit data 430, unsigned.
+     * Answers fill 4 || commitment 32 || commit data 446, unsigned.
      */
     private void make(APDU apdu) {
         require(phase() == PHASE_READY && state() == STATE_BLANK, SW_WRONG_STATE);
@@ -539,12 +540,19 @@ public final class GhostCard extends Applet implements ExtendedLength {
 
         sealNote();
 
-        // The commit data's header: version 3 || F || salt || nonce.
+        // The commit data's header: version 3 || F || salt || nonce, and the
+        // 16-byte lookup tag for commitment number 0 after the 380-byte note.
         b[W_CD] = 0x00;
         b[(short) (W_CD + 1)] = 0x03;
         Util.arrayCopyNonAtomic(b, W_F, b, (short) (W_CD + 2), (short) 32);
         Util.arrayCopyNonAtomic(b, W_SALT, b, (short) (W_CD + 34), (short) 16);
         Util.arrayCopyNonAtomic(b, W_NONCE, b, (short) (W_CD + 50), (short) 12);
+        spBegin();
+        spAbsorb(T_NOTE_LOOKUP, (short) 0, (short) T_NOTE_LOOKUP.length);
+        spAbsorb(b, W_NK, (short) 32);
+        spZeros((short) 8); // index 0
+        spFinish(PAD_SHA3, b, W_TMP);
+        Util.arrayCopyNonAtomic(b, W_TMP, b, (short) (W_CD + 430), (short) 16);
         sha.reset();
         sha.doFinal(b, W_CD, CD_LEN, b, W_DIG);
 

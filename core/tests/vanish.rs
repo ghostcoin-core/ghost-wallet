@@ -5,11 +5,12 @@
 //! own verifier.
 
 use ghost_client::account::{SeedError, WalletSeed, verify_envelope};
+use ghost_client::lookup::LOOKUP_TAG_BYTES;
 use ghost_client::{
-    Commitment, KeyFormat, NOTE_BYTES, PhantomKey, REVEAL_NOTE_BYTES, SALTED_COMMIT_DATA_BYTES,
+    Commitment, KeyFormat, NOTE_BYTES, PhantomKey, SALTED_COMMIT_DATA_BYTES,
     SALTED_COMMIT_FORMAT_VERSION, decrypt_note,
 };
-use ghost_proofs::verify_salted_coin_reveal;
+use ghost_proofs::verify_coin_reveal_v2;
 use ghost_wallet_core::{
     CHECKED_KEY_WORDS, COMMIT_DATA_BYTES, COMMIT_ENTRY, CoinLeaf, ENVELOPE_BYTES, FeeWindow, KeyVault, PRIVATE_TX_TYPE, RevealRequest,
     TEST_CHAIN_ID, VANISH_GAS_LIMIT, VANISH_MIN_GAS, VanishError, VanishSend, check_key_words, classify_words,
@@ -80,13 +81,14 @@ fn request(out_wei: Option<String>) -> RevealRequest {
 
 #[test]
 fn the_reveal_fee_and_the_smallest_vanish_match_spec_07() {
-    // Spec 07: at b_ref = 1,000,000,000 the smallest Vanish (four Summon
-    // fees) is 104,401,981,374,637,640 wei.
-    assert_eq!(reveal_fee(1_000_000_000), Some(26_100_495_343_659_410));
-    assert_eq!(reveal_fee_wei("1000000000".to_owned()).unwrap(), "26100495343659410");
-    assert_eq!(min_vanish_wei("1000000000".to_owned()).unwrap(), "104401981374637640");
+    // Version 2 ordinary reveal (G_PRIV = 21,371,912): at b_ref = 1,000,000,000
+    // the Summon fee is 26,448,916,578,669,104 wei and the smallest Vanish
+    // (four Summon fees) is 105,795,666,314,676,416 wei.
+    assert_eq!(reveal_fee(1_000_000_000), Some(26_448_916_578_669_104));
+    assert_eq!(reveal_fee_wei("1000000000".to_owned()).unwrap(), "26448916578669104");
+    assert_eq!(min_vanish_wei("1000000000".to_owned()).unwrap(), "105795666314676416");
     // b_ref 0 still prices one wei of gas: G_PRIV plus a tenth, rounded up.
-    assert_eq!(reveal_fee(0), Some(21_090_372 + 2_109_038));
+    assert_eq!(reveal_fee(0), Some(21_371_912 + 2_137_192));
     assert!(reveal_fee(u128::MAX).is_none());
     assert!(matches!(reveal_fee_wei("1e9".to_owned()), Err(VanishError::Amount { .. })));
     assert!(matches!(reveal_fee_wei(String::new()), Err(VanishError::Amount { .. })));
@@ -163,23 +165,25 @@ fn the_key_field_refuses_account_words_by_name() {
 // --- Vanish ----------------------------------------------------------------
 
 #[test]
-fn a_vanish_commit_is_the_430_bytes_of_ghost_version_3() {
+fn a_vanish_commit_is_the_446_bytes_of_ghost_version_3() {
     let key = key(2);
     let commit = vanish_commit_with(&key, TEST_CHAIN_ID, ONE_GHOST, &mut rng(3)).unwrap();
-    // Ghost's node accepts only version 3: 2 + 32 + 16 + 380 bytes.
-    assert_eq!(COMMIT_DATA_BYTES, 430);
+    // Ghost's node accepts only version 3: 2 + 32 + 16 + 380 + 16 bytes.
+    assert_eq!(COMMIT_DATA_BYTES, 446);
     assert_eq!(COMMIT_DATA_BYTES, SALTED_COMMIT_DATA_BYTES);
     assert_eq!(NOTE_BYTES, 380);
-    assert_eq!(commit.commit_data.len(), 430);
+    assert_eq!(LOOKUP_TAG_BYTES, 16);
+    assert_eq!(commit.commit_data.len(), 446);
     assert_eq!(&commit.commit_data[..2], &[0x00, 0x03]);
     assert_eq!(commit.commit_data[..2], SALTED_COMMIT_FORMAT_VERSION);
     assert_eq!(commit.amount_wei, ONE_GHOST.to_string());
+    assert!(commit.commit_data[430..446].iter().any(|&b| b != 0));
 
     // The chain's leaf, rebuilt from the data and the amount paid, is the commit's.
     let leaf = commit_leaf(commit.commit_data.clone(), commit.amount_wei.clone()).unwrap();
     assert_eq!(leaf.commitment, commit.commitment);
     assert_eq!(leaf.salt.as_deref(), Some(&commit.commit_data[34..50]));
-    assert_eq!(leaf.note, commit.commit_data[50..].to_vec());
+    assert_eq!(leaf.note, commit.commit_data[50..430].to_vec());
     assert_eq!(leaf.note.len(), 380);
 
     // The note is a version-3 note Ghost's own reader opens, with the empty
@@ -192,14 +196,19 @@ fn a_vanish_commit_is_the_430_bytes_of_ghost_version_3() {
     // Sealed for this chain only.
     assert!(decrypt_note(&key.note_key(), TEST_CHAIN_ID + 1, &commitment, &note).is_err());
 
-    // Version-2 commit data (the old 206 bytes) is refused, as the node refuses it.
+    // Version-2 commit data (the old 206 bytes) and old 430-byte commit data are refused.
     let mut old = commit.commit_data[..206].to_vec();
     old[1] = 2;
     assert!(matches!(commit_leaf(old.clone(), commit.amount_wei.clone()), Err(VanishError::Malformed { .. })));
     let seed = WalletSeed::from_bytes(COUNTING);
     assert!(matches!(sign_vanish_with(&seed, 0, &vanish_send(old), &mut rng(3)), Err(VanishError::Malformed { .. })));
-    // The gas floor counts all 430 data bytes.
-    assert!(VANISH_MIN_GAS >= 16 * 430);
+    assert!(matches!(commit_leaf(commit.commit_data[..430].to_vec(), commit.amount_wei.clone()), Err(VanishError::Malformed { .. })));
+    // An all-zero lookup tag is refused.
+    let mut zero_tag = commit.commit_data.clone();
+    zero_tag[430..446].fill(0);
+    assert!(matches!(commit_leaf(zero_tag, commit.amount_wei.clone()), Err(VanishError::Malformed { .. })));
+    // The gas floor counts all 446 data bytes.
+    assert!(VANISH_MIN_GAS >= 16 * 446);
     assert!(VANISH_GAS_LIMIT >= VANISH_MIN_GAS);
 
     // Another amount makes another leaf: the amount is bound in.
@@ -211,7 +220,7 @@ fn a_vanish_commit_is_the_430_bytes_of_ghost_version_3() {
     let mut wrong_version = commit.commit_data.clone();
     wrong_version[1] = 1;
     assert!(matches!(commit_leaf(wrong_version, commit.amount_wei.clone()), Err(VanishError::Malformed { .. })));
-    assert!(matches!(commit_leaf(commit.commit_data[..429].to_vec(), commit.amount_wei), Err(VanishError::Malformed { .. })));
+    assert!(matches!(commit_leaf(commit.commit_data[..445].to_vec(), commit.amount_wei), Err(VanishError::Malformed { .. })));
 }
 
 #[test]
@@ -358,7 +367,7 @@ fn claim_part_then_summon_the_rest_back_to_the_account() {
     // Claim a third: proved here, checked by Ghost's verifier.
     let third = ONE_GHOST / 3;
     let claim = prove_reveal_with(&key, &request(Some(third.to_string())), &leaves, &spent, &mut rng(21)).unwrap();
-    verify_salted_coin_reveal(&claim.params, &claim.reveal, &claim.proof).expect("Ghost verifies the Claim");
+    verify_coin_reveal_v2(&claim.params, &claim.reveal, &claim.proof).expect("Ghost verifies the Claim");
     assert_eq!(claim.params.domain, GENESIS);
     assert_eq!(claim.reveal.recipient, ACCOUNT);
     let proved = &claim.proved;
@@ -366,11 +375,11 @@ fn claim_part_then_summon_the_rest_back_to_the_account() {
     assert_eq!(proved.fee_wei, fee.to_string());
     assert_eq!(proved.remainder_wei, (ONE_GHOST - third - fee).to_string());
 
-    // Spec 07's envelope.
+    // Spec 10 version 2 ordinary reveal envelope.
     assert_eq!(proved.envelope.len(), ENVELOPE_BYTES);
-    assert_eq!(ENVELOPE_BYTES, 1_311_067);
+    assert_eq!(ENVELOPE_BYTES, 1_311_307);
     assert_eq!(proved.envelope[0], PRIVATE_TX_TYPE);
-    assert_eq!(&proved.envelope[1..3], &[0x00, 0x01]);
+    assert_eq!(&proved.envelope[1..3], &[0x00, 0x02]);
     assert_eq!(&proved.envelope[3..11], &TEST_CHAIN_ID.to_be_bytes());
     assert_eq!(&proved.envelope[11..43], &claim.reveal.marker);
     assert_eq!(&proved.envelope[43..75], &claim.reveal.root);
@@ -379,7 +388,9 @@ fn claim_part_then_summon_the_rest_back_to_the_account() {
     assert_eq!(&proved.envelope[159..191], &claim.reveal.fee);
     let proof = claim.proof.as_bytes();
     assert_eq!(&proved.envelope[191..191 + proof.len()], proof);
-    assert!(proved.envelope[191 + proof.len()..ENVELOPE_BYTES - 156].iter().all(|byte| *byte == 0));
+    assert!(proved.envelope[191 + proof.len()..ENVELOPE_BYTES - NOTE_BYTES - LOOKUP_TAG_BYTES].iter().all(|byte| *byte == 0));
+    assert_eq!(&proved.envelope[ENVELOPE_BYTES - LOOKUP_TAG_BYTES..], &claim.reveal.remainder_tag);
+    assert!(claim.reveal.remainder_tag.iter().any(|&b| b != 0));
     assert_eq!(transaction_hash(proved.envelope.clone()), proved.transaction_hash);
     assert_eq!(proved.marker, claim.reveal.marker.to_vec());
 
@@ -388,12 +399,12 @@ fn claim_part_then_summon_the_rest_back_to_the_account() {
     assert_eq!(shown.marker, proved.marker);
     assert_eq!(shown.leaf.commitment, claim.reveal.remainder.to_vec());
     assert_eq!(shown.leaf.salt, None);
-    // The envelope keeps the 156-byte remainder note; the tree holds it padded
-    // with zeros to the 380 bytes of every note, as the node stores it.
-    assert_eq!(REVEAL_NOTE_BYTES, 156);
+    // The version 2 envelope carries the full 380-byte remainder note, unpadded.
     assert_eq!(shown.leaf.note.len(), NOTE_BYTES);
-    assert_eq!(&shown.leaf.note[..156], &proved.envelope[ENVELOPE_BYTES - 156..]);
-    assert!(shown.leaf.note[156..].iter().all(|byte| *byte == 0));
+    assert_eq!(
+        shown.leaf.note.as_slice(),
+        &proved.envelope[ENVELOPE_BYTES - NOTE_BYTES - LOOKUP_TAG_BYTES..ENVELOPE_BYTES - LOOKUP_TAG_BYTES]
+    );
     spent.push(shown.marker);
     leaves.push(shown.leaf);
 
@@ -403,7 +414,7 @@ fn claim_part_then_summon_the_rest_back_to_the_account() {
 
     // Summon the rest: everything less the fee comes back to the account.
     let summon = prove_reveal_with(&key, &request(None), &leaves, &spent, &mut rng(22)).unwrap();
-    verify_salted_coin_reveal(&summon.params, &summon.reveal, &summon.proof).expect("Ghost verifies the Summon");
+    verify_coin_reveal_v2(&summon.params, &summon.reveal, &summon.proof).expect("Ghost verifies the Summon");
     assert_eq!(summon.proved.out_wei, (ONE_GHOST - third - 2 * fee).to_string());
     assert_eq!(summon.proved.remainder_wei, "0");
     assert_ne!(summon.proved.marker, proved.marker);
@@ -425,8 +436,13 @@ fn reveal_leaf_refuses_what_is_not_a_private_transaction() {
     assert!(matches!(reveal_leaf(wrong_type), Err(VanishError::Malformed { .. })));
     let mut wrong_version = vec![0u8; ENVELOPE_BYTES];
     wrong_version[0] = PRIVATE_TX_TYPE;
-    wrong_version[2] = 2;
+    wrong_version[2] = 1;
+    wrong_version[ENVELOPE_BYTES - 1] = 1;
     assert!(matches!(reveal_leaf(wrong_version), Err(VanishError::Malformed { .. })));
+    let mut zero_tag = vec![0u8; ENVELOPE_BYTES];
+    zero_tag[0] = PRIVATE_TX_TYPE;
+    zero_tag[2] = 2;
+    assert!(matches!(reveal_leaf(zero_tag), Err(VanishError::Malformed { .. })));
 }
 
 #[test]

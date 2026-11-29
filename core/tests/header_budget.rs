@@ -73,7 +73,7 @@ struct Draft {
 }
 
 impl Draft {
-    /// The header's 19 items, `dataMarkerRoot` last.
+    /// The header's 23 items, `lookupDigest` last.
     fn rlp(&self) -> Vec<u8> {
         rlp_list(&[
             self.parent.to_vec(),
@@ -95,6 +95,10 @@ impl Draft {
             vec![0x44; 32],
             vec![0x55; 32],
             vec![0x66; 32],
+            vec![0x77; 32],
+            vec![0x88; 32],
+            vec![0x99; 32],
+            vec![0xaa; 32],
         ])
     }
 

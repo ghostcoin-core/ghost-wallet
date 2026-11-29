@@ -14,7 +14,7 @@
 //!    and the core's key from them with `phantom_key_from_bytes`, the
 //!    function the phone uses on a release;
 //! 4. makes the key's coin commit number 0 with the core's
-//!    `vanish_commit_with` (the empty rule, a version-3 note, 430 bytes of
+//!    `vanish_commit_with` (the empty rule, a version-3 note, 446 bytes of
 //!    commit data), drawing the salt and the nonce from the same buffer;
 //! 5. finds that coin again with the core's restore (`commit_leaf`, then
 //!    `unspent_coin`), as the phone's lookup will, and takes its spend marker

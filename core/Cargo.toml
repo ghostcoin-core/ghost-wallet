@@ -13,10 +13,11 @@ crate-type = ["lib", "staticlib"]
 
 [dependencies]
 # Ghost's own client library, pinned to a commit. All derivation happens there.
-# Version 3: 430-byte commit data and 380-byte notes, as Ghost's node accepts.
-ghost-client = { git = "https://github.com/ghostcoin-core/ghost", rev = "c65650a106f436fc06b8359d8fea44bcb6be6dd6" }
+# Version 3: 446-byte commit data (with 16-byte lookup tag), 380-byte notes,
+# 23-field headers, and version 2 ordinary reveals, as Ghost's node accepts.
+ghost-client = { git = "https://github.com/ghostcoin-core/ghost", rev = "948299e85cf128d03f22db7372b6c018f1e50717" }
 # Ghost's reveal prover and verifier, from the same commit as ghost-client.
-ghost-proofs = { git = "https://github.com/ghostcoin-core/ghost", rev = "c65650a106f436fc06b8359d8fea44bcb6be6dd6" }
+ghost-proofs = { git = "https://github.com/ghostcoin-core/ghost", rev = "948299e85cf128d03f22db7372b6c018f1e50717" }
 # The fixed generator of the Summon benchmark's test chain (a seeded StdRng,
 # as Ghost's own client tests use). Same version as ghost-client's tests.
 # `sys_rng` is the operating system's random source, read on every hedged

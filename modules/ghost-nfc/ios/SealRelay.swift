@@ -257,7 +257,7 @@ final class SealRelay {
   private static let answerDomain = Data("ghost-seal/v1/answer".utf8)
   private static let answerBytes = 203
   /// A coin's commit data (core/src/vanish.rs).
-  private static let commitDataBytes = 430
+  private static let commitDataBytes = 446
   /// The longest release package (core/src/seal_open.rs).
   private static let maxReleaseBytes = 1220
   /// Stay inside the iOS NFC session limit of 60 seconds.

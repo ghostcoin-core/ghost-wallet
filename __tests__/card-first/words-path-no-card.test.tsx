@@ -28,12 +28,12 @@ let mockSaved: Record<string, MockSequence> = {};
 const mockCore = {
   checkKeyWords: jest.fn(() => ({ verdict: 'word-check', position: 0 })),
   prepareVanish: jest.fn((_chainId: bigint, amountWei: string) => ({
-    commitData: new Uint8Array(430).fill(3).buffer,
+    commitData: new Uint8Array(446).fill(3).buffer,
     amountWei,
     commitment: new ArrayBuffer(32),
   })),
   prepareCardVanish: jest.fn((_chainId: bigint, amountWei: string) => ({
-    commitData: new Uint8Array(430).fill(3).buffer,
+    commitData: new Uint8Array(446).fill(3).buffer,
     amountWei,
     commitment: new ArrayBuffer(32),
   })),

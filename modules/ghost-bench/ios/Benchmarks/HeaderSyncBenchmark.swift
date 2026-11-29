@@ -311,9 +311,10 @@ final class TestNodeClient {
 }
 
 /// A header as the node's JSON gives it, re-encoded as the RLP list of the
-/// 19 fields of spec 05, section 10, whose Keccak-256 is the block hash. The
-/// field list is the one Ghost's web app reads (webapp/src/header.mjs). This
-/// is only an encoding: every check is the native core's.
+/// 23 fields of spec 05, section 10, and decision 0004, whose Keccak-256 is
+/// the block hash. The field list is the one Ghost's web app reads
+/// (webapp/src/header.mjs). This is only an encoding: every check is the
+/// native core's.
 enum HeaderRlp {
   enum Failure: Error {
     case field(String)
@@ -348,6 +349,10 @@ enum HeaderRlp {
     ("coinTreeRoot", .fixed, 32),
     ("dataTreeRoot", .fixed, 32),
     ("dataMarkerRoot", .fixed, 32),
+    ("coinLookupRoot", .fixed, 32),
+    ("dataLookupRoot", .fixed, 32),
+    ("coinMarkerRoot", .fixed, 32),
+    ("lookupDigest", .fixed, 32),
   ]
 
   static func encode(_ header: [String: Any]) throws -> Data {

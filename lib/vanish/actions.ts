@@ -100,7 +100,7 @@ export function startCardVanish(
 }
 
 /** The size of a coin's commit data (core/src/vanish.rs, `COMMIT_DATA_BYTES`). */
-export const COMMIT_DATA_BYTES = 430;
+export const COMMIT_DATA_BYTES = 446;
 
 /**
  * The Vanish that fills a Ghost Sealed card. The Seal made the card's key on

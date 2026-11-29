@@ -112,7 +112,7 @@ impl Clock for TestClock {
 }
 
 /// A Phantom Key maker standing in for the wallet core: a 32-byte key from the
-/// Seal's random source and 430 bytes of commit data made from a hash of it.
+/// Seal's random source and 446 bytes of commit data made from a hash of it.
 /// It keeps a copy of every key it made, so a test can check the key an Open
 /// releases.
 #[derive(Clone, Default)]
@@ -132,15 +132,15 @@ impl PhantomKeyMaker for StubMaker {
     fn make(&mut self, amount_wei: u128, random: &mut dyn SealRandom) -> Result<MadeKey, SealError> {
         let mut key = vec![0u8; 32];
         random.fill(&mut key)?;
-        let mut commit_data = Vec::with_capacity(430);
+        let mut commit_data = Vec::with_capacity(446);
         commit_data.extend_from_slice(&[0x00, 0x03]);
         let mut n = 0u32;
-        while commit_data.len() < 430 {
+        while commit_data.len() < 446 {
             let block = sha3_256(&[b"stub commit", &key, &amount_wei.to_be_bytes(), &n.to_be_bytes()]);
             commit_data.extend_from_slice(&block);
             n += 1;
         }
-        commit_data.truncate(430);
+        commit_data.truncate(446);
         let spend_marker = stub_spend_marker(&key);
         self.made.borrow_mut().push((key.clone(), commit_data.clone()));
         Ok(MadeKey { key: PhantomKey::new(key)?, commit_data, spend_marker })

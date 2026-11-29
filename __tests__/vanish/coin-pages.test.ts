@@ -8,6 +8,8 @@ import { createHash } from 'crypto';
 
 import { lookUpKey, proveReveal } from '../../lib/vanish/actions';
 import {
+  coinPagesFileName,
+  devicePageCache,
   MISMATCH_TEXT,
   NO_PAGES_TEXT,
   PAGE_SET,
@@ -16,10 +18,12 @@ import {
   readCoinTree,
   readCoinTreeFrom,
   readSavedPages,
+  SAVED_PAGES_VERSION,
   type PageCache,
   type PagesCore,
   type SavedPages,
 } from '../../lib/vanish/coin-pages';
+import type { JsonFile } from '../../lib/storage';
 import { failureReason } from '../../lib/node/failure-reason';
 import { failedNodeUrl } from '../../lib/node/rpc';
 import { NOTE_BYTES, parseBucket, parsePage, vanishNode } from '../../lib/vanish/node';
@@ -106,6 +110,7 @@ function fakeNode(
     noGhost?: boolean;
     markers?: string[];
     chainId?: bigint;
+    genesisHash?: string;
     down?: boolean;
     url?: string;
   } = {},
@@ -113,6 +118,7 @@ function fakeNode(
   let entries = initial;
   const requests: Call[][] = [];
   const anchorHash = hex32(TIP, 7);
+  const genesisHash = options.genesisHash ?? hex32(0, 3);
   const q = (n: number) => `0x${n.toString(16)}`;
   const pageCount = () => Math.ceil(entries.length / PAGE);
   const pageEntries = (page: number) => entries.slice(page * PAGE, (page + 1) * PAGE);
@@ -150,7 +156,8 @@ function fakeNode(
       case 'eth_getBlockByNumber': {
         const height = params[0] === 'latest' ? TIP : parseInt(params[0] as string, 16);
         const coinTreeRoot = options.wrongRoot ? hex32(1, 9) : treeRootOf(roots());
-        return { result: { number: q(height), hash: height === TIP ? anchorHash : hex32(height, 3), baseFeePerGas: '0x7', coinTreeRoot, transactions: [] } };
+        const hash = height === TIP ? anchorHash : height === 0 ? genesisHash : hex32(height, 3);
+        return { result: { number: q(height), hash, baseFeePerGas: '0x7', coinTreeRoot, transactions: [] } };
       }
       case 'ghost_getPageRoots':
         return { result: roots() };
@@ -251,9 +258,10 @@ describe("finding a key's coins from the node's coin tree pages", () => {
     expect(tree.height).toBe(TIP);
     expect(fake.requests.length).toBeLessThanOrEqual(4);
     noBlockScan(fake.methods());
-    // Only the anchor's header: never a block by its height.
+    // Only the anchor's header and block 0 (for genesis keying): never a block scan.
     expect(fake.requests.flat().filter((call) => call.method === 'eth_getBlockByNumber')).toEqual([
       { method: 'eth_getBlockByNumber', params: ['latest', false] },
+      { method: 'eth_getBlockByNumber', params: ['0x0', false] },
     ]);
     // Above 8,192 notes: the key's buckets (one batch), then the pages.
     expect(fake.methods()).toContain('ghost_getNoteBucket');
@@ -284,7 +292,7 @@ describe("finding a key's coins from the node's coin tree pages", () => {
     const { tree } = await readCoinTree(core, fake.node, cache, { keyText: OURS });
     expect(found(tree.leaves)).toBe('found');
     expect(fake.requests.length).toBeLessThanOrEqual(2);
-    expect(fake.methods()).toEqual(['eth_getBlockByNumber', 'ghost_getPageRoots']);
+    expect(fake.methods()).toEqual(['eth_getBlockByNumber', 'eth_getBlockByNumber', 'ghost_getPageRoots']);
     // The roots are still checked against this header.
     expect(core.checkCoinPages).toHaveBeenCalledTimes(1);
   });
@@ -540,8 +548,10 @@ describe('page sets and kept pages', () => {
   });
 
   it('reads back what it saved and nothing else', () => {
+    const genesisHash = hex32(10, 4);
     const saved: SavedPages = {
-      version: 2,
+      version: SAVED_PAGES_VERSION,
+      genesisHash,
       roots: [hex32(1)],
       pages: [
         {
@@ -555,12 +565,105 @@ describe('page sets and kept pages', () => {
     };
     expect(readSavedPages(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
     expect(readSavedPages(null)).toBeNull();
-    expect(readSavedPages({ version: 2, roots: ['nope'], pages: [] })).toBeNull();
+    expect(readSavedPages({ version: SAVED_PAGES_VERSION, genesisHash, roots: ['nope'], pages: [] })).toBeNull();
+    expect(readSavedPages({ ...saved, genesisHash: 'nope' })).toBeNull();
+    expect(readSavedPages({ ...saved, genesisHash: undefined })).toBeNull();
     expect(readSavedPages({ ...saved, pages: [{ ...saved.pages[0], filled: 3 }] })).toBeNull();
     expect(readSavedPages({ ...saved, pages: [{ ...saved.pages[0], payload: { ...saved.pages[0].payload, source: undefined } }] })).toBeNull();
-    // A file of the old layout, whose notes were kept as if a root covered them, is dropped whole.
-    const old = { roots: [hex32(1)], pages: [{ page: 0, root: hex32(1), filled: 1, entries: [{ leaf: hex32(2), note: noteWith(1, '00') }] }] };
-    expect(readSavedPages(old)).toBeNull();
+    // Files of older layouts (v1 without payload separation, or v2 without a genesis hash) are dropped whole.
+    const oldV1 = { roots: [hex32(1)], pages: [{ page: 0, root: hex32(1), filled: 1, entries: [{ leaf: hex32(2), note: noteWith(1, '00') }] }] };
+    const oldV2 = { version: 2, roots: saved.roots, pages: saved.pages };
+    expect(readSavedPages(oldV1)).toBeNull();
+    expect(readSavedPages(oldV2)).toBeNull();
+  });
+});
+
+describe('genesis-keyed coin page cache across chain resets', () => {
+  const PUBLIC_TEST_CHAIN = 6777972n;
+  const GENESIS_OLD = `0x${'aa'.repeat(32)}`;
+  const GENESIS_NEW = `0x${'bb'.repeat(32)}`;
+
+  function memoryFiles() {
+    const store = new Map<string, unknown>();
+    const openFile = (name: string): JsonFile => ({
+      read: () => (store.has(name) ? JSON.parse(JSON.stringify(store.get(name))) : null),
+      async write(value: unknown) {
+        store.set(name, JSON.parse(JSON.stringify(value)));
+      },
+    });
+    return { store, openFile };
+  }
+
+  it('invalidates cached pages when the same chain id resets to a new genesis hash', async () => {
+    // Even if the new chain happens to share leaves/roots (e.g., identical leaves with different notes),
+    // a new genesis hash must never reuse cached pages from the old chain.
+    const leaves = treeOf(5_000, [4_200]);
+    const oldChain = fakeNode(leaves, { chainId: PUBLIC_TEST_CHAIN, genesisHash: GENESIS_OLD, zeroNotesPage: 1 });
+    const cache = memoryCache();
+
+    const beforeReset = await readCoinTree(fakeCore(), oldChain.node, cache, { keyText: OURS });
+    expect(found(beforeReset.tree.leaves)).toBe('not-found');
+    expect(cache.saved?.genesisHash).toBe(GENESIS_OLD);
+
+    // Same chain id and node URL, new block 0 hash after a reset: cached pages are ignored and re-fetched.
+    const newChain = fakeNode(leaves, { chainId: PUBLIC_TEST_CHAIN, genesisHash: GENESIS_NEW });
+    const afterReset = await readCoinTree(fakeCore(), newChain.node, cache, { keyText: OURS });
+    expect(found(afterReset.tree.leaves)).toBe('found');
+    expect(afterReset.reusedNotes).toBe(false);
+    expect(newChain.methods()).toContain('ghost_getPageSet');
+    expect(cache.saved?.genesisHash).toBe(GENESIS_NEW);
+  });
+
+  it('drops old cached pages when a reset chain starts with an empty coin tree', async () => {
+    const cache = memoryCache();
+    const oldChain = fakeNode(treeOf(5_000, [10]), { chainId: PUBLIC_TEST_CHAIN, genesisHash: GENESIS_OLD });
+    await readCoinTree(fakeCore(), oldChain.node, cache, {});
+    expect(cache.saved?.pages).toHaveLength(2);
+
+    const emptyReset = fakeNode([], { chainId: PUBLIC_TEST_CHAIN, genesisHash: GENESIS_NEW });
+    const result = await readCoinTree(fakeCore(), emptyReset.node, cache, {});
+    expect(result.tree.leaves).toEqual([]);
+    expect(result.reusedNotes).toBe(false);
+    expect(cache.saved).toEqual({ version: SAVED_PAGES_VERSION, genesisHash: GENESIS_NEW, roots: [], pages: [] });
+  });
+
+  it('keys devicePageCache files by chain id and genesis hash and ignores legacy unkeyed files', async () => {
+    const { store, openFile } = memoryFiles();
+    const oldName = coinPagesFileName(PUBLIC_TEST_CHAIN, GENESIS_OLD, 0);
+    const newName = coinPagesFileName(PUBLIC_TEST_CHAIN, GENESIS_NEW, 0);
+    expect(oldName).toBe(`coin-pages-6777972-${'aa'.repeat(32)}-0.json`);
+    expect(newName).toBe(`coin-pages-6777972-${'bb'.repeat(32)}-0.json`);
+    expect(oldName).not.toBe(newName);
+
+    // Seed a legacy v2 unkeyed cache file; it must never be read.
+    store.set('coin-pages-6777972-0.json', {
+      version: 2,
+      roots: [hex32(1)],
+      pages: [],
+    });
+
+    const cache = devicePageCache(PUBLIC_TEST_CHAIN, 0, openFile);
+    const leaves = treeOf(5_000, [4_200]);
+
+    const oldChain = fakeNode(leaves, { chainId: PUBLIC_TEST_CHAIN, genesisHash: GENESIS_OLD, zeroNotesPage: 1 });
+    await readCoinTree(fakeCore(), oldChain.node, cache, { keyText: OURS });
+    expect(store.has(oldName)).toBe(true);
+    expect(store.has(newName)).toBe(false);
+
+    // After reset on 6777972, the new genesis uses its own file and fetches fresh pages.
+    const newChain = fakeNode(leaves, { chainId: PUBLIC_TEST_CHAIN, genesisHash: GENESIS_NEW });
+    const resetRead = await readCoinTree(fakeCore(), newChain.node, cache, { keyText: OURS });
+    expect(found(resetRead.tree.leaves)).toBe('found');
+    expect(resetRead.reusedNotes).toBe(false);
+    expect(newChain.methods()).toContain('ghost_getPageSet');
+    expect(store.has(newName)).toBe(true);
+
+    // A second read on the new genesis hits the new genesis's cache with no page fetch.
+    newChain.requests.length = 0;
+    const secondRead = await readCoinTree(fakeCore(), newChain.node, cache, { keyText: OURS });
+    expect(found(secondRead.tree.leaves)).toBe('found');
+    expect(secondRead.reusedNotes).toBe(true);
+    expect(newChain.methods()).toEqual(['eth_getBlockByNumber', 'eth_getBlockByNumber', 'ghost_getPageRoots']);
   });
 });
 
@@ -593,11 +696,11 @@ describe('notes and salts kept on the phone, which no root covers', () => {
     expect(restarted.saved?.pages.every((page) => page.payload.source === HONEST)).toBe(true);
     expect(restarted.saved?.pages.find((page) => page.page === 1)?.payload.notes[4_200 - PAGE]).toBe(leaves[4_200].note);
 
-    // And the next lookup on the honest node uses them again: the header and the roots only.
+    // And the next lookup on the honest node uses them again: the header, block 0 and the roots only.
     honest.requests.length = 0;
     const again = await readCoinTree(fakeCore(), honest.node, afterRestart(restarted), { keyText: OURS });
     expect(found(again.tree.leaves)).toBe('found');
-    expect(honest.methods()).toEqual(['eth_getBlockByNumber', 'ghost_getPageRoots']);
+    expect(honest.methods()).toEqual(['eth_getBlockByNumber', 'eth_getBlockByNumber', 'ghost_getPageRoots']);
   });
 
   it('reads the notes again when a lookup on kept notes finds nothing, even from the same node', async () => {
