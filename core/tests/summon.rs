@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use ghost_client::RevealError;
 use ghost_client::reveal::ProofError;
-use ghost_proofs::verify_salted_coin_reveal;
+use ghost_proofs::verify_coin_reveal_v2;
 use ghost_wallet_core::summon::{TestSummon, build_test_summon, test_chain_params};
 use ghost_wallet_core::{SummonError, prove_test_summon};
 
@@ -33,7 +33,7 @@ fn assert_no_key_digits(text: &str) {
 #[test]
 fn summon_proof_verifies() {
     let s = summon();
-    assert_eq!(verify_salted_coin_reveal(&s.params, &s.reveal, &s.proof), Ok(()));
+    assert_eq!(verify_coin_reveal_v2(&s.params, &s.reveal, &s.proof), Ok(()));
     assert!(!s.proof.as_bytes().is_empty());
     // It pays the test recipient on the test chain.
     assert_eq!(s.reveal.recipient, [5; 20]);
@@ -45,7 +45,7 @@ fn summon_proof_refused_for_a_changed_amount() {
     let s = summon();
     let mut changed = s.reveal.clone();
     changed.out[31] ^= 1;
-    assert!(verify_salted_coin_reveal(&s.params, &changed, &s.proof).is_err());
+    assert!(verify_coin_reveal_v2(&s.params, &changed, &s.proof).is_err());
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn summon_proof_refused_for_a_changed_recipient() {
     let s = summon();
     let mut changed = s.reveal.clone();
     changed.recipient[0] ^= 1;
-    assert!(verify_salted_coin_reveal(&s.params, &changed, &s.proof).is_err());
+    assert!(verify_coin_reveal_v2(&s.params, &changed, &s.proof).is_err());
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn summon_proof_refused_on_another_chain() {
     let s = summon();
     let mut other = s.params.clone();
     other.chain_id[7] ^= 1;
-    assert!(verify_salted_coin_reveal(&other, &s.reveal, &s.proof).is_err());
+    assert!(verify_coin_reveal_v2(&other, &s.reveal, &s.proof).is_err());
 }
 
 #[test]

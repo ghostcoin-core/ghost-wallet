@@ -61,7 +61,7 @@ export type RelayedAnswer = SealCheck & {
 
 /** What a Fill through the Seal hands back: the answer and the coin's public commit data. */
 export type RelayedFill = RelayedAnswer & {
-  /** The coin's commit data (430 bytes), for the Vanish that pays it. Public. */
+  /** The coin's commit data (446 bytes), for the Vanish that pays it. Public. */
   commitData: Uint8Array;
 };
 
@@ -197,7 +197,7 @@ export const ANSWER_KINDS = { check: 1, fill: 2, open: 3 } as const;
 export type AnswerKind = keyof typeof ANSWER_KINDS;
 const STATES: readonly SealCardState[] = ['empty', 'sealed', 'opening', 'opened'];
 /** A coin's commit data (core/src/vanish.rs). */
-const COMMIT_DATA_BYTES = 430;
+const COMMIT_DATA_BYTES = 446;
 /** An ML-KEM-768 encapsulation key. */
 const PHONE_KEY_BYTES = 1184;
 

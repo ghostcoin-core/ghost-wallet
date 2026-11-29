@@ -12,7 +12,7 @@ import { CardCancelled } from './index';
 /** The applet's AID; also in the app's ISO 7816 select identifiers (app.json). */
 export const GHOST_CARD_AID = 'A000000847474341524401';
 
-export const COMMIT_DATA_BYTES = 430;
+export const COMMIT_DATA_BYTES = 446;
 export const STATEMENT_BYTES = 193;
 export const SIGNATURE_BYTES = 2508;
 export const IDENTIFY_BYTES = 29;

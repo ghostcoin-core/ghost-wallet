@@ -2,9 +2,10 @@
 //!
 //! Vanish: [`prepare_vanish`] draws a fresh Phantom Key from the operating
 //! system's random source and makes its coin commit number 0 with Ghost's own
-//! client: the 430-byte commit data (version `0x0003`, the fingerprint `F`,
-//! the per-coin salt and the 380-byte version-3 note sealed under the key's
-//! note key, with the empty policy capsule), the same bytes Ghost's web app
+//! client: the 446-byte commit data (version `0x0003`, the fingerprint `F`,
+//! the per-coin salt, the 380-byte version-3 note sealed under the key's
+//! note key with the empty policy capsule, and the 16-byte lookup tag), the
+//! same bytes Ghost's web app
 //! sends and the only commit data Ghost's node accepts. As in Ghost's web app, the key is
 //! written down before anything is sent: it is held in native memory only
 //! while [`take_phantom_key_words`] hands its 24 words to the screen that
@@ -26,10 +27,9 @@
 //! Phantom Key). The coin tree is rebuilt from public chain data:
 //! [`commit_leaf`] for each Vanish, [`reveal_leaf`] for each reveal.
 //! [`find_key_coins`] looks the key up in it with Ghost's `restore_coins`, and
-//! [`prove_key_reveal`] proves the reveal here, on the phone, and lays out the
-//! private transaction (`0x50`) of spec 07. A reveal still carries a 156-byte
-//! (version-2) remainder note; the coin tree holds it zero-padded to the 380
-//! bytes of every tree note, so [`reveal_leaf`] pads it as the node does.
+//! [`prove_key_reveal`] proves the version 2 ordinary reveal here, on the phone,
+//! and lays out the private transaction (`0x50`, version `0x0002`) of spec 10:
+//! its 380-byte version-3 remainder note and 16-byte remainder lookup tag.
 //!
 //! Nothing here logs, prints or formats a key, its words or a signature: no
 //! type holding one implements `Debug`, errors hold reasons and positions
@@ -41,14 +41,14 @@ use std::time::Instant;
 
 use ghost_client::account::{AccountTx, WalletSeed};
 use ghost_client::commit::salted_coin_commitment;
-use ghost_client::reveal::{ChainParams, CoinReveal, Proof};
+use ghost_client::lookup::{LOOKUP_TAG_BYTES, lookup_tag};
+use ghost_client::reveal::{ChainParams, CoinRevealV2, Proof, REVEAL_TX_TYPE, REVEAL_VERSION, reveal_params};
 use ghost_client::{
     Amount, Capsule, Commitment, Current, Fingerprint, KeyError, KeyFormat, Marker, NOTE_BYTES, NoteContents,
-    PhantomKey, REVEAL_NOTE_BYTES, RevealTerms, Rule, SALT_BYTES, SALTED_COMMIT_DATA_BYTES,
-    SALTED_COMMIT_FORMAT_VERSION, Salt, TreeLeaf, encrypt_note, full_reveal, pad_reveal_note, partial_reveal,
+    PhantomKey, RevealTerms, Rule, SALT_BYTES, SALTED_COMMIT_DATA_BYTES,
+    SALTED_COMMIT_FORMAT_VERSION, Salt, TreeLeaf, encrypt_note, full_reveal, partial_reveal,
     restore_coins, salted_commit_data,
 };
-use ghost_proofs::PROTOCOL_VERSION_1;
 use rand::CryptoRng;
 
 use crate::accounts::{saved_seed, wipe_string};
@@ -62,27 +62,30 @@ pub const COMMIT_ENTRY: [u8; 20] = [
 ];
 /// The commit data's layout version, Ghost's: version 3 (`0x0003`).
 pub const COMMIT_VERSION: [u8; 2] = SALTED_COMMIT_FORMAT_VERSION;
-/// Version, `F`, the salt and the 380-byte note: 430 bytes.
+/// Version, `F`, the salt, the 380-byte note and the 16-byte lookup tag: 446 bytes.
 pub const COMMIT_DATA_BYTES: usize = SALTED_COMMIT_DATA_BYTES;
 /// Where the note starts in the commit data.
 const COMMIT_NOTE_AT: usize = 2 + 32 + SALT_BYTES;
-const _: () = assert!(COMMIT_DATA_BYTES == COMMIT_NOTE_AT + NOTE_BYTES);
+/// Where the lookup tag starts in the commit data.
+const COMMIT_TAG_AT: usize = COMMIT_NOTE_AT + NOTE_BYTES;
+const _: () = assert!(COMMIT_DATA_BYTES == COMMIT_TAG_AT + LOOKUP_TAG_BYTES);
 /// The gas limit of a Vanish: the cap of Ghost's web app. Unused gas is not
 /// paid.
 pub const VANISH_GAS_LIMIT: u64 = 500_000;
-/// The type byte of a private transaction (spec 07).
-pub const PRIVATE_TX_TYPE: u8 = 0x50;
-/// The private transaction layout version.
-pub const PRIVATE_TX_VERSION: [u8; 2] = [0x00, 0x01];
+/// The type byte of a private transaction (spec 10, section 4).
+pub const PRIVATE_TX_TYPE: u8 = REVEAL_TX_TYPE;
+/// The private transaction layout version: version 2 (`0x0002`).
+pub const PRIVATE_TX_VERSION: [u8; 2] = REVEAL_VERSION;
 /// The proof field, zero-padded.
 pub const PROOF_FIELD_BYTES: usize = 1_310_720;
 /// The payload: version, chain, marker, root, remainder, recipient, out, fee,
-/// proof and the 156-byte remainder note.
-pub const PAYLOAD_BYTES: usize = 2 + 8 + 32 + 32 + 32 + 20 + 32 + 32 + PROOF_FIELD_BYTES + REVEAL_NOTE_BYTES;
+/// proof, the 380-byte remainder note and the 16-byte remainder lookup tag.
+pub const PAYLOAD_BYTES: usize =
+    2 + 8 + 32 + 32 + 32 + 20 + 32 + 32 + PROOF_FIELD_BYTES + NOTE_BYTES + LOOKUP_TAG_BYTES;
 /// The type byte and the payload.
 pub const ENVELOPE_BYTES: usize = 1 + PAYLOAD_BYTES;
-/// The gas every private transaction uses, `G_PRIV`.
-pub const PRIVATE_TX_GAS: u64 = 21_090_372;
+/// The gas every version 2 ordinary private transaction uses, `G_PRIV`.
+pub const PRIVATE_TX_GAS: u64 = 21_371_912;
 /// Blocks per fee window.
 pub const FEE_WINDOW: u64 = 4;
 /// The smallest Vanish is this many Summon fees (a wallet rule of spec 07).
@@ -90,7 +93,8 @@ pub const MIN_VANISH_FEES: u128 = 4;
 
 const MARKER_AT: usize = 1 + 2 + 8;
 const REMAINDER_AT: usize = MARKER_AT + 32 + 32;
-const NOTE_AT: usize = ENVELOPE_BYTES - REVEAL_NOTE_BYTES;
+const TAG_AT: usize = ENVELOPE_BYTES - LOOKUP_TAG_BYTES;
+const NOTE_AT: usize = TAG_AT - NOTE_BYTES;
 
 /// Why a Vanish, a lookup or a reveal could not be made. Never holds a key,
 /// its words or a signature.
@@ -486,7 +490,8 @@ pub fn vanish_commit_with<R: CryptoRng + ?Sized>(
     let contents = NoteContents::salted_coin(0, amount, Rule::EMPTY, salt);
     // A version-3 note: the coin's fields and the empty policy capsule.
     let note = encrypt_note(&key.note_key(), chain_id, &commit.commitment, &contents, &Capsule::empty(), rng);
-    let data = salted_commit_data(&commit.fingerprint, &commit.salt, &note);
+    let tag = lookup_tag(&key.note_key(), 0);
+    let data = salted_commit_data(&commit.fingerprint, &commit.salt, &note, &tag);
     Ok(VanishCommit {
         commit_data: data.to_vec(),
         amount_wei: amount_wei.to_string(),
@@ -702,10 +707,13 @@ pub struct RevealedLeaf {
 
 fn check_commit_data(data: &[u8]) -> Result<(), VanishError> {
     if data.len() != COMMIT_DATA_BYTES {
-        return Err(malformed("the commit data is not 430 bytes"));
+        return Err(malformed("the commit data is not 446 bytes"));
     }
     if data[..2] != COMMIT_VERSION {
         return Err(malformed("the commit data is not version 3"));
+    }
+    if data[COMMIT_TAG_AT..].iter().all(|&byte| byte == 0) {
+        return Err(malformed("the commit data has an all-zero lookup tag"));
     }
     Ok(())
 }
@@ -719,29 +727,32 @@ pub fn commit_leaf(commit_data: Vec<u8>, amount_wei: String) -> Result<CoinLeaf,
     let commitment = salted_coin_commitment(&Fingerprint::from_bytes(fingerprint), amount);
     Ok(CoinLeaf {
         commitment: commitment.as_bytes().to_vec(),
-        note: commit_data[COMMIT_NOTE_AT..].to_vec(),
+        note: commit_data[COMMIT_NOTE_AT..COMMIT_TAG_AT].to_vec(),
         salt: Some(commit_data[34..COMMIT_NOTE_AT].to_vec()),
     })
 }
 
-/// The marker and remainder leaf of a private transaction's envelope. The
-/// envelope's 156-byte remainder note is zero-padded to the tree's 380 bytes,
-/// as the node stores it.
+/// The marker and remainder leaf of a version 2 private transaction's envelope:
+/// the envelope carries the full 380-byte remainder note and 16-byte remainder
+/// lookup tag.
 #[uniffi::export]
 pub fn reveal_leaf(envelope: Vec<u8>) -> Result<RevealedLeaf, VanishError> {
     if envelope.len() != ENVELOPE_BYTES || envelope[0] != PRIVATE_TX_TYPE {
         return Err(malformed("not a private transaction"));
     }
     if envelope[1..3] != PRIVATE_TX_VERSION {
-        return Err(malformed("not a version 1 private transaction"));
+        return Err(malformed("not a version 2 private transaction"));
     }
-    let note: &[u8; REVEAL_NOTE_BYTES] =
-        envelope[NOTE_AT..].try_into().map_err(|_| malformed("the remainder note is not 156 bytes"))?;
+    if envelope[TAG_AT..].iter().all(|&byte| byte == 0) {
+        return Err(malformed("the remainder lookup tag is zero"));
+    }
+    let note: &[u8; NOTE_BYTES] =
+        envelope[NOTE_AT..TAG_AT].try_into().map_err(|_| malformed("the remainder note is not 380 bytes"))?;
     Ok(RevealedLeaf {
         marker: envelope[MARKER_AT..MARKER_AT + 32].to_vec(),
         leaf: CoinLeaf {
             commitment: envelope[REMAINDER_AT..REMAINDER_AT + 32].to_vec(),
-            note: pad_reveal_note(note).to_vec(),
+            note: note.to_vec(),
             salt: None,
         },
     })
@@ -884,7 +895,7 @@ impl fmt::Debug for ProvedReveal {
 pub struct BuiltPrivateTx {
     pub proved: ProvedReveal,
     pub params: ChainParams,
-    pub reveal: CoinReveal,
+    pub reveal: CoinRevealV2,
     pub proof: Proof,
 }
 
@@ -928,7 +939,7 @@ pub fn prove_reveal_with<R: CryptoRng + ?Sized>(
     let (root, path) = root_and_path(&commitments, found.position);
     let marker = found.marker.as_bytes().to_vec();
     let coin = found.owned(path);
-    let params = ChainParams { chain_id: request.chain_id.to_be_bytes(), version: PROTOCOL_VERSION_1, domain };
+    let params = reveal_params(request.chain_id, domain);
     let terms = RevealTerms { root, recipient, fee };
     let mut zk_randomness = [0u8; 32];
     rng.fill_bytes(&mut zk_randomness);
@@ -954,10 +965,11 @@ pub fn prove_reveal_with<R: CryptoRng + ?Sized>(
     Ok(BuiltPrivateTx { proved, params, reveal: built.reveal, proof: built.proof })
 }
 
-/// Lays a reveal out as spec 07's private transaction: `0x50`, then version,
-/// chain, marker, root, remainder, recipient, out, fee, the proof padded with
-/// zeros, and the remainder's note.
-pub fn private_envelope(chain_id: u64, reveal: &CoinReveal, proof: &[u8]) -> Result<Vec<u8>, VanishError> {
+/// Lays a version 2 ordinary reveal out as spec 10's private transaction:
+/// `0x50`, then version `0x0002`, chain, marker, root, remainder, recipient,
+/// out, fee, the proof padded with zeros, the 380-byte remainder note and the
+/// 16-byte remainder lookup tag.
+pub fn private_envelope(chain_id: u64, reveal: &CoinRevealV2, proof: &[u8]) -> Result<Vec<u8>, VanishError> {
     if proof.len() > PROOF_FIELD_BYTES {
         return Err(VanishError::Proof { reason: "the proof does not fit the transaction".to_owned() });
     }
@@ -974,6 +986,7 @@ pub fn private_envelope(chain_id: u64, reveal: &CoinReveal, proof: &[u8]) -> Res
     out.extend_from_slice(proof);
     out.resize(NOTE_AT, 0);
     out.extend_from_slice(&reveal.remainder_note);
+    out.extend_from_slice(&reveal.remainder_tag);
     debug_assert_eq!(out.len(), ENVELOPE_BYTES);
     Ok(out)
 }

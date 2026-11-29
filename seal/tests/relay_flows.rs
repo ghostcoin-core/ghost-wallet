@@ -79,7 +79,7 @@ fn the_relay_carries_a_fill_its_confirmation_and_an_open_round_trip_by_round_tri
     let filled = filled.expect("the Fill");
     assert!(round_trips > 8, "a Fill takes many card round trips, took {round_trips}");
     let commit_data = filled.commit_data.clone().expect("a Fill hands back its commit data");
-    assert_eq!(commit_data.len(), 430);
+    assert_eq!(commit_data.len(), 446);
     assert_eq!(filled.release, None);
     let body = verifier.verify(&filled.answer.bytes, &filled.answer.signature, &challenge, &UID, START_TIME).unwrap();
     let coin = sha3_256(&[&commit_data]);

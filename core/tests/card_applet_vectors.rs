@@ -1,7 +1,7 @@
 //! The card applet's test vectors (`card-applet/test/vectors.txt`), computed
 //! with Ghost's own client: from a fixed card random, writer nonce, salt and
 //! note nonce, the Phantom Key's seed bytes, F, the commitment, the marker and
-//! the 430-byte commit data a card's Make must give, bit for bit. The applet's
+//! the 446-byte commit data a card's Make must give, bit for bit. The applet's
 //! tests check the card against this file.
 //!
 //! Run with `UPDATE_CARD_VECTORS=1` to rewrite the file.
@@ -9,6 +9,7 @@
 use std::convert::Infallible;
 use std::fmt::Write as _;
 
+use ghost_client::lookup::lookup_tag;
 use ghost_client::{Amount, Capsule, KeyFormat, NoteContents, PhantomKey, Rule, encrypt_note, salted_commit_data};
 use rand::{TryCryptoRng, TryRng};
 use tiny_keccak::{Hasher, Sha3};
@@ -145,7 +146,8 @@ fn vectors() -> String {
             &mut note_source,
         );
         note_source.done();
-        let data = salted_commit_data(&commit.fingerprint, &commit.salt, &note);
+        let tag = lookup_tag(&key.note_key(), 0);
+        let data = salted_commit_data(&commit.fingerprint, &commit.salt, &note, &tag);
 
         let _ = writeln!(out, "\n[case {}]", index + 1);
         let _ = writeln!(out, "card_random = {}", hex(&case.card_random));

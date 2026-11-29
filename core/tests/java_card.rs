@@ -135,7 +135,7 @@ fn a_genuine_sealed_card_passes_with_its_commit_data() {
     let leaf = card.leaf.unwrap();
     assert_eq!(&leaf.commitment[..], &make[4..36]);
     assert_eq!(leaf.salt.as_deref(), Some(&make[36 + 34..36 + 50]));
-    assert_eq!(&leaf.note[..], &make[36 + 50..]);
+    assert_eq!(&leaf.note[..], &make[36 + 50..36 + 50 + 380]);
     // Every other recorded Check passes too, with no commit data.
     for name in ["blank", "opened"] {
         check_card(&parts(&cert, &v, name, None), &trust(&issuer, false, false), CHAIN).unwrap();
@@ -290,7 +290,7 @@ fn open_releases_the_key_of_exactly_the_sealed_coin() {
         marker: sealed.marker,
         digest: sealed.digest,
         salt: &salt,
-        note: &commit[50..],
+        note: &commit[50..430],
     };
 
     forget_card_key();

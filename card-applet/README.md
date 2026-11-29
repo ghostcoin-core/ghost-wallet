@@ -80,7 +80,7 @@ length in Le) return the rest.
 | `10` | Identify | always | | format 1, phase 1, state 1, card id 16, fill 4, checks left 2, leaves made 2, certificate length 2 |
 | `12` | Read certificate | ready | | certificate bytes from P1P2 |
 | `14` | Public key | tree made | | the LMS public key, 56 bytes (RFC 8554) |
-| `20` | Make | ready, blank, 16+ checks left | amount 12, chain id 8, writer nonce 32 | fill 4, commitment 32, commit data 430 (unsigned) |
+| `20` | Make | ready, blank, 16+ checks left | amount 12, chain id 8, writer nonce 32 | fill 4, commitment 32, commit data 446 (unsigned) |
 | `22` | Commit data | ready, sealed | | commit data bytes from P1P2 |
 | `30` | Check | ready, 1+ check left | challenge 32 | the 193-byte seal statement |
 | `32` | Read signature | right after Check | | bytes from P1P2 of the statement's 2,508-byte LMS signature |
@@ -147,7 +147,7 @@ note nonce from its TRNG, in that order. Then, as Ghost's client:
 - the 352-byte version 3 note (number 0, the amount, the salt, an empty
   capsule) is sealed with ChaCha20-Poly1305 under the note key, with the chain
   id and commitment as associated data;
-- the commit data is `00 03` ‖ F ‖ salt ‖ note (430 bytes), and the
+- the commit data is `00 03` ‖ F ‖ salt ‖ note ‖ lookup tag (446 bytes), and the
   commit-data digest is its native SHA-256.
 
 The seed bytes and secrets are wiped from RAM before Make answers.

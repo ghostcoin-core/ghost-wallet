@@ -235,7 +235,7 @@ fn refuses_signed_bytes_that_are_not_an_answer() {
 fn checks_that_a_fill_answer_binds_its_commit_data() {
     let key = seal_key(7);
     let challenge = [0xaa; 32];
-    let commit_data = vec![0x33; 430];
+    let commit_data = vec![0x33; 446];
     let mut body = Body::check(challenge);
     body.kind = 2;
     body.state = 0;
@@ -248,7 +248,7 @@ fn checks_that_a_fill_answer_binds_its_commit_data() {
     assert_eq!(accepted.refusal, "");
     assert_eq!(accepted.answer.expect("accepted").state, "empty");
 
-    let other = verify_seal_fill_answer(check.clone(), vec![0x34; 430]);
+    let other = verify_seal_fill_answer(check.clone(), vec![0x34; 446]);
     assert_eq!(other.refusal, "wrong-binding");
     assert!(other.answer.is_none());
 

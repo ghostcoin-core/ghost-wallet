@@ -34,8 +34,9 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ghost_client::commit::salted_commit_data;
+use ghost_client::lookup::lookup_tag;
 use ghost_client::slh_dsa;
-use ghost_client::{Amount, Rule, Salt};
+use ghost_client::{Amount, NOTE_BYTES, Rule, Salt};
 use lms_signature::lms::{LmsSha256M32H10, Signature as LmsSignature, VerifyingKey as LmsVerifyingKey};
 use lms_signature::ots::LmsOtsSha256N32W4;
 use rand::TryRng;
@@ -68,7 +69,7 @@ pub const IDENTIFY_BYTES: usize = 29;
 pub const OPEN_ANSWER_BYTES: usize = 4 + RELEASE_BYTES;
 /// What Open releases: the card random and the writer nonce.
 pub const RELEASE_BYTES: usize = 64;
-/// Make's answer: fill 4, commitment 32, commit data 430.
+/// Make's answer: fill 4, commitment 32, commit data 446.
 pub const MAKE_ANSWER_BYTES: usize = 4 + 32 + COMMIT_DATA_BYTES;
 /// Make refuses a card with fewer seal checks left than this.
 pub const MAKE_MIN_CHECKS: u32 = 16;
@@ -131,8 +132,8 @@ pub const ISSUERS: &[PinnedIssuer] = &[DEV_ISSUER];
 /// The applet builds a card may carry: the code hash `card-applet/build.sh`
 /// prints, which every certificate names.
 pub const APPLET_HASHES: &[[u8; 32]] = &[[
-    0xb8, 0x28, 0x07, 0xcf, 0x31, 0xf6, 0x5b, 0x2f, 0xa6, 0xbb, 0x4e, 0xa0, 0xd3, 0xbc, 0x2e, 0x6b, 0x31, 0x86, 0xca,
-    0x92, 0xf0, 0xa7, 0x7a, 0x29, 0x67, 0x52, 0x38, 0x10, 0xb4, 0x34, 0x6d, 0x10,
+    0xd3, 0xdd, 0xee, 0x37, 0x66, 0x54, 0x09, 0x40, 0x6c, 0x8c, 0x4c, 0x1b, 0x52, 0x7e, 0xea, 0x3c, 0xcb, 0xad, 0x5c,
+    0xb9, 0x39, 0x0f, 0x94, 0x4a, 0x85, 0xdf, 0xfb, 0x91, 0x6b, 0x4e, 0x63, 0xc3,
 ]];
 
 /// Cards an issuer revoked (lost from a loading station, failed a sample).
@@ -527,8 +528,9 @@ pub fn recompute_coin(
     if !salt_source.drawn_exactly() || commit.salt != Salt::from_bytes(*salt) {
         return Err(OpenRefusal::NotTheCoin);
     }
-    let note: &[u8; COMMIT_DATA_BYTES - 50] = note.try_into().map_err(|_| OpenRefusal::NotTheCoin)?;
-    let data = salted_commit_data(&commit.fingerprint, &commit.salt, note);
+    let note: &[u8; NOTE_BYTES] = note.try_into().map_err(|_| OpenRefusal::NotTheCoin)?;
+    let tag = lookup_tag(&key.note_key(), 0);
+    let data = salted_commit_data(&commit.fingerprint, &commit.salt, note, &tag);
     Ok(RecomputedCoin {
         key_bytes,
         commitment: *commit.commitment.as_bytes(),

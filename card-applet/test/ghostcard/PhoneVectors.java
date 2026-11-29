@@ -130,7 +130,7 @@ final class PhoneVectors {
         Statement sealed = new Statement(v.get("sealed_statement"));
         CardTests.check(Ghost.u32pub(make, 0) == 1 && sealed.fill == 1, "the first fill");
         CardTests.same(Arrays.copyOfRange(make, 4, 36), sealed.commitment, "Make's commitment is the statement's");
-        CardTests.same(Ghost.sha256(Arrays.copyOfRange(make, 36, 466)), sealed.digest, "digest of Make's commit data");
+        CardTests.same(Ghost.sha256(Arrays.copyOfRange(make, 36, 482)), sealed.digest, "digest of Make's commit data");
         byte[] release = Ghost.openRelease(1, v.get("open_answer"));
         CardTests.same(Arrays.copyOf(release, 32), v.get("card_random"), "Open releases the card random");
         CardTests.same(Arrays.copyOfRange(release, 32, 64), v.get("writer_nonce"), "and the writer nonce");

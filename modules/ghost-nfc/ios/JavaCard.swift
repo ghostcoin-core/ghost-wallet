@@ -71,7 +71,7 @@ final class JavaCard {
   static let aid = Data([0xA0, 0x00, 0x00, 0x08, 0x47, 0x47, 0x43, 0x41, 0x52, 0x44, 0x01])
   static let statementBytes = 193
   static let signatureBytes = 2508
-  static let commitDataBytes = 430
+  static let commitDataBytes = 446
   static let identifyBytes = 29
   /// Open's answer: fill 4, card random 32, writer nonce 32.
   static let openAnswerBytes = 68
@@ -315,9 +315,9 @@ final class JavaCard {
     out["checkMs"] = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
   }
 
-  /// Make with `input`: the fill, the commitment and all 430 bytes of commit data.
+  /// Make with `input`: the fill, the commitment and all 446 bytes of commit data.
   private func sendMake(_ link: Link, _ input: Data) throws -> Data {
-    let first = try send(link, ins: 0x20, p1p2: 0, data: input, le: 466)
+    let first = try send(link, ins: 0x20, p1p2: 0, data: input, le: 36 + Self.commitDataBytes)
     guard first.count >= 36 else { throw CardStatus(ins: 0x20, sw: 0x6F00) }
     var answer = first
     // The rest of the commit data, if the card cut the answer.

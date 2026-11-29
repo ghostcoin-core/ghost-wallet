@@ -32,7 +32,7 @@ use crate::chain_check::{MIN_NODES, Network, NodeListError};
 /// commit word filter refuses that host's first label written out; the jest
 /// test decodes the escape before it compares.)
 pub const RELEASE_NODE_LIST: &str = "\
-network 6777972 dfe4271fd12d302e15c68e381ade8076207f70d3778eebd69604566fb6979436
+network 6777972 55e21eefc811cd2a463619c39284ded25eec129124ce02a6326f864bcc3e03eb
 node spark spark-2912.tail11407b.ts.net 443 /ghost-rpc 5003
 node kip\x70-vm kip\x70-vm.tail11407b.ts.net 443 /ghost-rpc 5004
 ";

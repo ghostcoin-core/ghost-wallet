@@ -122,20 +122,20 @@ public final class CardClient {
         return send(0x14, 0, null, 56);
     }
 
-    /** Make: answers fill 4 || commitment 32 || commit data 430. */
+    /** Make: answers fill 4 || commitment 32 || commit data 446. */
     public byte[] make(byte[] amount12, byte[] chainId8, byte[] writerNonce) {
         byte[] in = concat(amount12, chainId8, writerNonce);
-        int want = Math.min(maxAnswer, 466);
+        int want = Math.min(maxAnswer, 482);
         byte[] first = send(0x20, 0, in, want);
-        if (first.length == 466) {
+        if (first.length == 482) {
             return first;
         }
         // The rest of the commit data, read again with COMMIT DATA.
         int have = first.length - 36;
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         o.writeBytes(first);
-        while (have < 430) {
-            byte[] part = send(0x22, have, null, Math.min(maxAnswer, 430 - have));
+        while (have < 446) {
+            byte[] part = send(0x22, have, null, Math.min(maxAnswer, 446 - have));
             o.writeBytes(part);
             have += part.length;
         }
@@ -143,7 +143,7 @@ public final class CardClient {
     }
 
     public byte[] commitData() {
-        return readParts(0x22, 430);
+        return readParts(0x22, 446);
     }
 
     /** Check: the statement and its signature, read in parts. */

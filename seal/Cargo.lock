@@ -581,7 +581,7 @@ dependencies = [
 [[package]]
 name = "ghost-client"
 version = "0.1.0"
-source = "git+https://github.com/ghostcoin-core/ghost?rev=c65650a106f436fc06b8359d8fea44bcb6be6dd6#c65650a106f436fc06b8359d8fea44bcb6be6dd6"
+source = "git+https://github.com/ghostcoin-core/ghost?rev=948299e85cf128d03f22db7372b6c018f1e50717#948299e85cf128d03f22db7372b6c018f1e50717"
 dependencies = [
  "chacha20poly1305",
  "ghost-proofs",
@@ -594,7 +594,7 @@ dependencies = [
 [[package]]
 name = "ghost-proofs"
 version = "0.1.0"
-source = "git+https://github.com/ghostcoin-core/ghost?rev=c65650a106f436fc06b8359d8fea44bcb6be6dd6#c65650a106f436fc06b8359d8fea44bcb6be6dd6"
+source = "git+https://github.com/ghostcoin-core/ghost?rev=948299e85cf128d03f22db7372b6c018f1e50717#948299e85cf128d03f22db7372b6c018f1e50717"
 dependencies = [
  "p3-air",
  "p3-baby-bear",
@@ -653,12 +653,14 @@ dependencies = [
  "ghost-proofs",
  "hkdf",
  "hmac",
+ "lms-signature",
  "ml-dsa",
  "ml-kem",
  "p384",
  "rand",
  "sha2",
  "sha3",
+ "signature",
  "tiny-keccak",
  "uniffi",
  "zeroize",
@@ -839,6 +841,23 @@ name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
+
+[[package]]
+name = "lms-signature"
+version = "0.1.0-rc.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d7470de7b4f6d4c3f8c1d3860d0ea21c4f5b260c4791c507e95cef7f68be2f4"
+dependencies = [
+ "digest",
+ "getrandom 0.4.3",
+ "hybrid-array",
+ "rand_core",
+ "sha2",
+ "signature",
+ "static_assertions",
+ "typenum",
+ "zeroize",
+]
 
 [[package]]
 name = "lock_api"

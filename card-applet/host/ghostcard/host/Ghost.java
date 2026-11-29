@@ -116,7 +116,8 @@ public final class Ghost {
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
-        c.commitData = CardClient.concat(new byte[] {0x00, 0x03}, c.fingerprint, salt, nonce, sealed);
+        byte[] lookupTag = Arrays.copyOf(sha3(tag("ghost/note-lookup/v1"), noteKey, new byte[8]), 16);
+        c.commitData = CardClient.concat(new byte[] {0x00, 0x03}, c.fingerprint, salt, nonce, sealed, lookupTag);
         c.digest = sha256(c.commitData);
         return c;
     }

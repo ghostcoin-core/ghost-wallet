@@ -542,7 +542,7 @@ export class World {
       }
     } else {
       const n = this.serving.fills.size + 1;
-      pending = { commitData: new Uint8Array(430).map((_, i) => (i * 7 + n) & 0xff), amountWei, pin };
+      pending = { commitData: new Uint8Array(446).map((_, i) => (i * 7 + n) & 0xff), amountWei, pin };
       this.serving.fills.set(uid, pending);
       card.keyPresent = true;
       card.amountWei = amountWei;

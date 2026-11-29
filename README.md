@@ -118,7 +118,7 @@ bash scripts/test-chain.sh stop
 ```
 
 `checkpoint <height>` prints, as one line of JSON, the block's header RLP (the
-19 fields in the order `HeaderSyncBenchmark.swift` encodes them), the total
+23 fields in the order `HeaderSyncBenchmark.swift` encodes them), the total
 work up to and including it (every header's difficulty summed from block 0),
 the genesis timestamp, and the key blocks at or below it that the headers from
 `<height>+1` to the tip use (Ghost's `seed_height`, epochs of 8192 blocks used

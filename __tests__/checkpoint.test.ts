@@ -55,10 +55,15 @@ const fixture = JSON.parse(read('__tests__/fixtures/checkpoint-headers.json')) a
 };
 const [genesis, blockOne] = fixture.blocks;
 
-// A third block on top of block one, for a tip above the checkpoint.
-const blockTwo: Block = {
+// Block one linked to the 23-item genesis, and a third block on top of it, for
+// checkpoint chain tests.
+const linkedBlockOne: Block = {
   ...blockOne,
-  parentHash: blockOne.hash,
+  parentHash: genesis.hash,
+};
+const blockTwo: Block = {
+  ...linkedBlockOne,
+  parentHash: linkedBlockOne.hash,
   number: '0x2',
   hash: '0x' + '77'.repeat(32),
 };
@@ -73,7 +78,7 @@ function chain(blocks: Block[]) {
 }
 
 describe('the header encoding', () => {
-  it('encodes the 19 fields in the order, kinds and sizes of HeaderSyncBenchmark.swift', () => {
+  it('encodes the 23 fields in the order, kinds and sizes of HeaderSyncBenchmark.swift', () => {
     const swift = read('modules/ghost-bench/ios/Benchmarks/HeaderSyncBenchmark.swift');
     const list = swift.slice(swift.indexOf('static let fields'), swift.indexOf('static func encode'));
     const fields = [...list.matchAll(/\("(\w+)", \.(\w+), (\d+)\)/g)].map(([, name, kind, size]) => [
@@ -81,7 +86,7 @@ describe('the header encoding', () => {
       kind,
       Number(size),
     ]);
-    expect(fields).toHaveLength(19);
+    expect(fields).toHaveLength(23);
     expect(builder.HEADER_FIELDS).toEqual(fields);
   });
 
@@ -148,16 +153,16 @@ describe('the key-block selection', () => {
 
 describe('the checkpoint', () => {
   it('pins the header, total work, genesis timestamp and key blocks of the fixture chain', async () => {
-    const { calls, getBlocks } = chain([genesis, blockOne, blockTwo]);
+    const { calls, getBlocks } = chain([genesis, linkedBlockOne, blockTwo]);
     const checkpoint = await builder.buildCheckpoint(1, 2, getBlocks);
     expect(calls).toEqual([[0, 1]]);
     expect(checkpoint).toEqual({
-      rlpHex: fixture.rlp[1],
+      rlpHex: builder.encodeHeader(linkedBlockOne),
       height: 1,
       // Two headers of difficulty 2^24, from block 0.
       totalWorkHex: (2n * 16777216n).toString(16).padStart(64, '0'),
       genesisTimestamp: 1798767600,
-      keyBlocks: [{ height: 0, hashHex: '039d14f59db29e2e76c8ed76f90b70de42e48f8a67dba060b363501af50e3ba4' }],
+      keyBlocks: [{ height: 0, hashHex: 'd264783ad6bc9ecb24f05d9b7bff1a20c78daad504f755751f07e19d5ec1bf3d' }],
     });
     // The five fields, in that order, as HeaderSync.fromCheckpoint takes them.
     expect(Object.keys(checkpoint)).toEqual([
@@ -171,7 +176,7 @@ describe('the checkpoint', () => {
   });
 
   it('sums every header difficulty from block 0', async () => {
-    const heavy = { ...blockOne, difficulty: '0x1' + '00'.repeat(20) };
+    const heavy = { ...linkedBlockOne, difficulty: '0x1' + '00'.repeat(20) };
     const { getBlocks } = chain([genesis, heavy, blockTwo]);
     const checkpoint = await builder.buildCheckpoint(1, 2, getBlocks);
     expect(BigInt('0x' + checkpoint.totalWorkHex)).toBe(16777216n + (1n << 160n));
@@ -179,11 +184,11 @@ describe('the checkpoint', () => {
   });
 
   it('refuses a chain that does not link, a block at the wrong height or a missing block', async () => {
-    const unlinked = { ...blockOne, parentHash: '0x' + '55'.repeat(32) };
+    const unlinked = { ...linkedBlockOne, parentHash: '0x' + '55'.repeat(32) };
     await expect(builder.buildCheckpoint(1, 2, chain([genesis, unlinked]).getBlocks)).rejects.toThrow(
       /block 1 does not link to block 0/,
     );
-    const misnumbered = { ...blockOne, number: '0x5' };
+    const misnumbered = { ...linkedBlockOne, number: '0x5' };
     await expect(builder.buildCheckpoint(1, 2, chain([genesis, misnumbered]).getBlocks)).rejects.toThrow(
       /block 1 carries another height/,
     );
@@ -193,7 +198,7 @@ describe('the checkpoint', () => {
   });
 
   it('is between block 1 and the tip, exclusive', async () => {
-    const { getBlocks } = chain([genesis, blockOne, blockTwo]);
+    const { getBlocks } = chain([genesis, linkedBlockOne, blockTwo]);
     await expect(builder.buildCheckpoint(0, 2, getBlocks)).rejects.toThrow(/between 1 and the tip/);
     await expect(builder.buildCheckpoint(2, 2, getBlocks)).rejects.toThrow(/between 1 and the tip/);
   });

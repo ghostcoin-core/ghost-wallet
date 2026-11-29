@@ -31,7 +31,7 @@
 import type { CoinLeaf, CoreCoinPage, VanishBindings } from '../../modules/ghost-core';
 import { hexToBytes } from '../../modules/ghost-core/account-lookup';
 import { fromNode } from '../node/rpc';
-import { jsonFile } from '../storage';
+import { jsonFile, type JsonFile } from '../storage';
 import type { CoinTree } from './coin-tree';
 import type { NodeAnchor, NodeBucketEntry, NodePage, NodePageEntry, VanishNode } from './node';
 
@@ -60,11 +60,17 @@ export type PagePayload = { source: string; notes: string[]; salts: (string | nu
 /** A page kept on this phone: its leaves, checked against `root`, apart from the notes and salts of the node that sent them. */
 export type SavedPage = { page: number; root: string; filled: number; leaves: string[]; payload: PagePayload };
 /** The layout of the saved file: a file of any other layout is not read, and is written over. */
-export const SAVED_PAGES_VERSION = 2;
-export type SavedPages = { version: typeof SAVED_PAGES_VERSION; roots: string[]; pages: SavedPage[] };
+export const SAVED_PAGES_VERSION = 3;
+export type SavedPages = {
+  version: typeof SAVED_PAGES_VERSION;
+  /** Block 0's hash (0x + 64 lowercase hex digits), so a chain reset on the same chain id never reuses older pages. */
+  genesisHash: string;
+  roots: string[];
+  pages: SavedPage[];
+};
 
 export type PageCache = {
-  load(): SavedPages | null;
+  load(genesisHash?: string): SavedPages | null;
   save(saved: SavedPages): void;
 };
 
@@ -113,12 +119,17 @@ function readPayload(raw: unknown, filled: number): PagePayload | null {
 
 /**
  * What a saved file holds, or null when it is not saved pages of this layout:
- * a file of an older layout, which kept notes as if a root covered them, is
- * dropped whole.
+ * a file of an older layout, which kept notes as if a root covered them or
+ * carried no genesis hash, is dropped whole.
  */
 export function readSavedPages(raw: unknown): SavedPages | null {
   const value = (raw ?? {}) as Record<string, unknown>;
-  if (value.version !== SAVED_PAGES_VERSION || !Array.isArray(value.roots) || !Array.isArray(value.pages)) {
+  if (
+    value.version !== SAVED_PAGES_VERSION ||
+    !isHex32(value.genesisHash) ||
+    !Array.isArray(value.roots) ||
+    !Array.isArray(value.pages)
+  ) {
     return null;
   }
   if (!value.roots.every(isHex32)) {
@@ -143,7 +154,7 @@ export function readSavedPages(raw: unknown): SavedPages | null {
     }
     pages.push({ page: page.page, root: page.root, filled: page.filled, leaves: page.leaves, payload });
   }
-  return { version: SAVED_PAGES_VERSION, roots: value.roots, pages };
+  return { version: SAVED_PAGES_VERSION, genesisHash: value.genesisHash, roots: value.roots, pages };
 }
 
 /** A checked page as kept: its leaves apart from what `source` sent with them. */
@@ -174,26 +185,57 @@ type HeldPage = NodePage & { root: string; source: string };
 
 const kept = new Map<string, SavedPages>();
 
-/** The checked pages of coin tree `treeIndex` on chain `chainId`: in memory, and in a file in Documents. */
-export function devicePageCache(chainId: bigint, treeIndex: number = TREE_INDEX): PageCache {
-  const name = `coin-pages-${chainId.toString()}-${treeIndex}.json`;
-  const file = jsonFile(name);
+/** The Documents filename for cached pages of `treeIndex` on `(chainId, genesisHash)`. */
+export function coinPagesFileName(chainId: bigint, genesisHash: string, treeIndex: number = TREE_INDEX): string {
+  const normalized = genesisHash.toLowerCase();
+  if (!isHex32(normalized)) {
+    throw new Error('the genesis hash is not 32 bytes');
+  }
+  return `coin-pages-${chainId.toString()}-${normalized.slice(2)}-${treeIndex}.json`;
+}
+
+/**
+ * The checked pages of coin tree `treeIndex` on chain `chainId`, keyed by
+ * block 0's hash: in memory, and in a file in Documents. A chain reset with a
+ * new genesis hash gets its own cache slot and never reuses older pages.
+ */
+export function devicePageCache(
+  chainId: bigint,
+  treeIndex: number = TREE_INDEX,
+  openFile: (name: string) => JsonFile = jsonFile,
+): PageCache {
   return {
-    load() {
-      const inMemory = kept.get(name);
-      if (inMemory) {
+    load(genesisHash) {
+      const normalized = genesisHash?.toLowerCase();
+      if (!normalized || !isHex32(normalized)) {
+        return null;
+      }
+      const name = coinPagesFileName(chainId, normalized, treeIndex);
+      const inMemory = openFile === jsonFile ? kept.get(name) : undefined;
+      if (inMemory && inMemory.genesisHash === normalized) {
         return inMemory;
       }
-      const read = readSavedPages(file.read());
-      if (read) {
+      const read = readSavedPages(openFile(name).read());
+      if (!read || read.genesisHash !== normalized) {
+        return null;
+      }
+      if (openFile === jsonFile) {
         kept.set(name, read);
       }
       return read;
     },
     save(saved) {
-      kept.set(name, saved);
+      const normalized = saved.genesisHash.toLowerCase();
+      if (!isHex32(normalized)) {
+        return;
+      }
+      const name = coinPagesFileName(chainId, normalized, treeIndex);
+      const stored: SavedPages = normalized === saved.genesisHash ? saved : { ...saved, genesisHash: normalized };
+      if (openFile === jsonFile) {
+        kept.set(name, stored);
+      }
       // The pages are public; a failed write only means reading them again.
-      file.write(saved).catch(() => undefined);
+      openFile(name).write(stored).catch(() => undefined);
     },
   };
 }
@@ -267,6 +309,11 @@ export async function readCoinTree(
   } else {
     throw new Error('the node cannot read the coin tree at an earlier block');
   }
+  const rawGenesis = anchor.genesisHash ?? (await node.block(0)).hash;
+  const genesisHash = rawGenesis.toLowerCase();
+  if (!isHex32(genesisHash)) {
+    throw new Error('the node sent a malformed genesis hash');
+  }
   const roots = await ask(() => node.pageRoots(TREE_INDEX, anchor.hash));
   if (roots.length >= TREE_PAGES) {
     throw new Error(TREE_FULL_TEXT);
@@ -285,7 +332,8 @@ export async function readCoinTree(
    * covers what came with the leaves, and kept as they were until then.
    */
   const others = new Map<number, SavedPage>();
-  const saved = cache.load();
+  const loaded = cache.load(genesisHash);
+  const saved = loaded && loaded.genesisHash === genesisHash ? loaded : null;
   for (const page of saved?.pages ?? []) {
     if (page.page < pageCount && roots[page.page] === page.root) {
       if (page.payload.source === source && !options.freshNotes) {
@@ -399,8 +447,8 @@ export async function readCoinTree(
   // Pages whose root changed (the old last page, or pages a reorg rewrote) are
   // dropped; a page read again here keeps this node's notes and salts only.
   const keep = [...[...pages.values()].map(savedPage), ...others.values()].sort((a, b) => a.page - b.page);
-  if (fetched || saved?.pages.length !== keep.length || saved?.roots.join() !== roots.join()) {
-    cache.save({ version: SAVED_PAGES_VERSION, roots, pages: keep });
+  if (saved === null || fetched || saved.pages.length !== keep.length || saved.roots.join() !== roots.join()) {
+    cache.save({ version: SAVED_PAGES_VERSION, genesisHash, roots, pages: keep });
   }
 
   const held = range(pageCount).filter((page) => pages.has(page));

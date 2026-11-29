@@ -136,7 +136,7 @@ const ok = (over: Partial<CoreJavaCardStatement> = {}) => () => ({ refusal: '', 
 
 describe('Check', () => {
   it('shows a genuine sealed card whose coin is buried and unspent as Sealed, with its fill and amount', async () => {
-    const d = deps(() => ghostTap({ commitData: hex(430) }), ok());
+    const d = deps(() => ghostTap({ commitData: hex(446) }), ok());
     const result = await checkGhostCard(d);
     expect(result?.status).toEqual({
       kind: 'sealed',
@@ -153,8 +153,8 @@ describe('Check', () => {
     const input = d.calls[1].args[0] as { challenge: ArrayBuffer; chainId: bigint; commitData?: ArrayBuffer };
     expect(new Uint8Array(input.challenge)).toEqual(d.calls[0].args[1]);
     expect(input.chainId).toBe(CHAIN);
-    expect(input.commitData?.byteLength).toBe(430);
-    expect(result?.commitData?.length).toBe(430);
+    expect(input.commitData?.byteLength).toBe(446);
+    expect(result?.commitData?.length).toBe(446);
   });
 
   it.each([
@@ -168,7 +168,7 @@ describe('Check', () => {
     ['no chain', ok(), new Error('down'), "Can't check the chain right now"],
     ['spent markers that could not be read', ok(), { status: 'buried', spent: null, leaf: statement().leaf }, "Can't check the chain right now"],
   ] as const)('shows %s as not safe', async (_name, verdict, chain, text) => {
-    const d = deps(() => ghostTap({ commitData: hex(430) }), verdict, chain as CoinOnChain | Error | undefined);
+    const d = deps(() => ghostTap({ commitData: hex(446) }), verdict, chain as CoinOnChain | Error | undefined);
     const result = await checkGhostCard(d);
     expect(ghostStatusText(result!.status)).toBe(text);
     expect(safeToAccept(result!.status)).toBe(false);
@@ -176,7 +176,7 @@ describe('Check', () => {
 
   it('refuses a coin on chain whose note is not the card’s commit data', async () => {
     const other = { commitment: buf(32, 0xc0), note: buf(380, 0x41), salt: buf(16, 0x50) };
-    const d = deps(() => ghostTap({ commitData: hex(430) }), ok(), { status: 'buried', spent: false, leaf: other });
+    const d = deps(() => ghostTap({ commitData: hex(446) }), ok(), { status: 'buried', spent: false, leaf: other });
     expect((await checkGhostCard(d))?.status.kind).toBe('not-on-chain');
   });
 
@@ -201,7 +201,7 @@ describe('Check', () => {
 });
 
 describe('Fill', () => {
-  const make = (fill = 2, commitment = 0xc0) => fill.toString(16).padStart(8, '0') + hex(32, commitment) + hex(430, 0x33);
+  const make = (fill = 2, commitment = 0xc0) => fill.toString(16).padStart(8, '0') + hex(32, commitment) + hex(446, 0x33);
   const sealed2 = ok({ fill: 2, commitment: buf(32, 0xc0) });
 
   it('sends Make the amount, chain and a fresh nonce, nothing else, and pays only checked commit data', async () => {
@@ -216,9 +216,9 @@ describe('Fill', () => {
     expect(input.slice(20, 52)).not.toEqual(challenge);
     // The commit data verified is exactly what Make returned.
     const verified = d.calls[1].args[0] as { commitData: ArrayBuffer };
-    expect(new Uint8Array(verified.commitData)).toEqual(new Uint8Array(430).fill(0x33));
+    expect(new Uint8Array(verified.commitData)).toEqual(new Uint8Array(446).fill(0x33));
     if (result.ok) {
-      expect(result.commitData).toEqual(new Uint8Array(430).fill(0x33));
+      expect(result.commitData).toEqual(new Uint8Array(446).fill(0x33));
     }
   });
 
@@ -251,7 +251,7 @@ describe('Fill', () => {
 
 describe('Open', () => {
   it('opens only the card named, when one is', async () => {
-    const d = deps(() => ghostTap({ commitData: hex(430), opened: true }), ok());
+    const d = deps(() => ghostTap({ commitData: hex(446), opened: true }), ok());
     await openGhostCard(d, { cardId: new Uint8Array(16).fill(0x11), fill: 1 });
     const open = d.calls.find((c) => c.name === 'open')!;
     expect(open.args[2]).toEqual(new Uint8Array(16).fill(0x11));
@@ -259,7 +259,7 @@ describe('Open', () => {
   });
 
   it('checks the statement, then has the core recompute the coin from the card’s commit data', async () => {
-    const d = deps(() => ghostTap({ commitData: hex(430), opened: true }), ok());
+    const d = deps(() => ghostTap({ commitData: hex(446), opened: true }), ok());
     const result = await openGhostCard(d);
     expect(result).toMatchObject({ ok: true, amountWei: 5n * 10n ** 18n, fill: 1, cardId: new Uint8Array(16).fill(0x11) });
     // The tap is sent this tap's challenge and no code: the card is all it
@@ -304,7 +304,7 @@ describe('Open', () => {
   });
 
   it('holds nothing when the core finds the release is not the card’s coin', async () => {
-    const d = deps(() => ghostTap({ commitData: hex(430), opened: true }), ok(), undefined, 'open-not-the-coin');
+    const d = deps(() => ghostTap({ commitData: hex(446), opened: true }), ok(), undefined, 'open-not-the-coin');
     expect(await openGhostCard(d)).toEqual({
       ok: false,
       status: { kind: 'not-genuine', reason: 'open-not-the-coin' },
@@ -312,7 +312,7 @@ describe('Open', () => {
   });
 
   it('wipes the release when the statement fails', async () => {
-    const d = deps(() => ghostTap({ commitData: hex(430), opened: true }), () => ({ refusal: 'statement-signature' }));
+    const d = deps(() => ghostTap({ commitData: hex(446), opened: true }), () => ({ refusal: 'statement-signature' }));
     expect((await openGhostCard(d)).ok).toBe(false);
     expect(d.calls.filter((c) => c.name === 'forget-release').length).toBe(2);
     expect(d.calls.some((c) => c.name === 'finish')).toBe(false);

@@ -7,7 +7,7 @@ const ROOT = path.join(__dirname, '..', '..');
 const source = fs.readFileSync(path.join(ROOT, 'seal', 'src', 'node_list.rs'), 'utf8');
 
 /** The block 0 hash of the Ghost public test network, as the node project publishes it. */
-const PUBLIC_TEST_GENESIS = 'dfe4271fd12d302e15c68e381ade8076207f70d3778eebd69604566fb6979436';
+const PUBLIC_TEST_GENESIS = '55e21eefc811cd2a463619c39284ded25eec129124ce02a6326f864bcc3e03eb';
 
 /** The text of the compiled-in list, its Rust string escapes (`\xNN`) decoded. */
 function releaseListText(): string {

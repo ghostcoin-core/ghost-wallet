@@ -31,7 +31,7 @@ import type { CoreAttempt, CorePaymentIntent, CorePaymentRecord, CorePaymentSequ
 const ACCOUNT = `0x${'aa'.repeat(20)}`;
 const GHOST = 10n ** 18n;
 const NODE_URL = 'http://127.0.0.1:8547';
-const COMMIT_REFUSAL = 'commit data is not 430 bytes of version 3: 206 bytes';
+const COMMIT_REFUSAL = 'commit data is not 446 bytes of version 3: 206 bytes';
 const ATTEMPT_HASH = `0x${'5e'.repeat(32)}`;
 
 /** The node's check refusing the Vanish, with its own reason. */
@@ -77,7 +77,7 @@ const mockCore = {
   confirmPhantomKeySavedUnchecked: jest.fn(),
   forgetPhantomKey: jest.fn(),
   prepareVanish: jest.fn((_chainId: bigint, amountWei: string) => ({
-    commitData: new Uint8Array(430).fill(3).buffer,
+    commitData: new Uint8Array(446).fill(3).buffer,
     amountWei,
     commitment: new ArrayBuffer(32),
   })),

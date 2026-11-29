@@ -246,7 +246,7 @@ fn the_maker_makes_the_cores_key_bytes_and_coin_from_the_random_source_it_is_han
     assert_eq!(key[0], 0x20, "the core's key format code");
     assert_eq!(&key[1..], &draws[0][..32], "the secret is the bytes the source gave");
 
-    // The core's coin: 430 bytes of version-3 commit data, found by the key.
+    // The core's coin: 446 bytes of version-3 commit data, found by the key.
     assert_eq!(made.commit_data.len(), COMMIT_DATA_BYTES);
     assert_eq!(made.commit_data[..2], [0x00, 0x03]);
     let found = lookup(&key, TEST_CHAIN_ID, &[&made.commit_data], &[]);

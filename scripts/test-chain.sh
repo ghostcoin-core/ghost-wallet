@@ -13,7 +13,7 @@
 #   bash scripts/test-chain.sh faucet          # serve test GHOST to the app on port 8548
 #
 # `checkpoint` prints the JSON the benchmarks take in the test-only override
-# benchTestChain.checkpoint: the header RLP of block <h> (the 19 fields in the
+# benchTestChain.checkpoint: the header RLP of block <h> (the 23 fields in the
 # order of HeaderSyncBenchmark.swift), the total work up to and including it
 # (every header's difficulty summed from block 0), the genesis timestamp, and
 # the key blocks at or below <h> that the headers from <h>+1 to the tip use
@@ -384,9 +384,9 @@ checkpoint_js() {
 const EPOCH_BLOCKS = 8192;
 const EPOCH_LAG = 256;
 
-// The 19 header fields in the order of HeaderSyncBenchmark.swift (spec 05,
-// section 10): the node's JSON name, its kind and its size (bytes for fixed
-// and bytes, bits for int).
+// The 23 header fields in the order of HeaderSyncBenchmark.swift (spec 05,
+// section 10, and decision 0004): the node's JSON name, its kind and its size
+// (bytes for fixed and bytes, bits for int).
 const HEADER_FIELDS = [
   ['parentHash', 'fixed', 32],
   ['sha3Uncles', 'fixed', 32],
@@ -407,6 +407,10 @@ const HEADER_FIELDS = [
   ['coinTreeRoot', 'fixed', 32],
   ['dataTreeRoot', 'fixed', 32],
   ['dataMarkerRoot', 'fixed', 32],
+  ['coinLookupRoot', 'fixed', 32],
+  ['dataLookupRoot', 'fixed', 32],
+  ['coinMarkerRoot', 'fixed', 32],
+  ['lookupDigest', 'fixed', 32],
 ];
 
 // The height of the key block a header at `height` uses: Ghost's seed_height.
@@ -452,7 +456,7 @@ function lengthPrefix(length, base) {
   return [base + 55 + digits.length, ...digits];
 }
 
-// The header's RLP as hex (no 0x): the 19 fields, as HeaderRlp.encode does.
+// The header's RLP as hex (no 0x): the 23 fields, as HeaderRlp.encode does.
 function encodeHeader(block) {
   const payload = [];
   for (const [name, kind, size] of HEADER_FIELDS) {

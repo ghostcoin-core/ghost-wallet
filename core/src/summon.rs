@@ -10,11 +10,11 @@
 use core::fmt;
 use std::time::Instant;
 
-use ghost_client::reveal::{ChainParams, CoinReveal, ProofError, Proof, TREE_DEPTH};
+use ghost_client::reveal::{ChainParams, CoinRevealV2, Proof, ProofError, TREE_DEPTH, reveal_params};
 use ghost_client::{
     Amount, KeyFormat, OwnedCoin, PhantomKey, RevealError, RevealTerms, Rule, partial_reveal,
 };
-use ghost_proofs::{PROTOCOL_VERSION_1, Tree, empty_leaf, tree_node, verify_salted_coin_reveal};
+use ghost_proofs::{Tree, empty_leaf, tree_node, verify_coin_reveal_v2};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
@@ -80,7 +80,7 @@ pub struct TestSummon {
     /// The test chain's constants.
     pub params: ChainParams,
     /// The public fields of the reveal.
-    pub reveal: CoinReveal,
+    pub reveal: CoinRevealV2,
     /// The proof.
     pub proof: Proof,
     /// How long the reveal builder took, in milliseconds.
@@ -89,11 +89,7 @@ pub struct TestSummon {
 
 /// The constants of the test chain.
 pub fn test_chain_params() -> ChainParams {
-    ChainParams {
-        chain_id: TEST_CHAIN_ID.to_be_bytes(),
-        version: PROTOCOL_VERSION_1,
-        domain: [7; 32],
-    }
+    reveal_params(TEST_CHAIN_ID, [7; 32])
 }
 
 /// Builds the test chain and proves one partial reveal of the test key's
@@ -137,11 +133,11 @@ pub fn build_test_summon() -> Result<TestSummon, SummonError> {
 }
 
 /// Proves one Summon on the test chain and checks the proof with Ghost's
-/// verifier, `ghost_proofs::verify_salted_coin_reveal`.
+/// verifier, `ghost_proofs::verify_coin_reveal_v2`.
 #[uniffi::export]
 pub fn prove_test_summon() -> Result<SummonReport, SummonError> {
     let summon = build_test_summon()?;
-    let verified = verify_salted_coin_reveal(&summon.params, &summon.reveal, &summon.proof).is_ok();
+    let verified = verify_coin_reveal_v2(&summon.params, &summon.reveal, &summon.proof).is_ok();
     Ok(SummonReport {
         proof_bytes: summon.proof.as_bytes().len() as u64,
         verified,

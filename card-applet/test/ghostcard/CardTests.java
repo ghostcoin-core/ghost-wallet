@@ -162,10 +162,10 @@ public final class CardTests {
     static Fill make(SimCard c) {
         Fill f = new Fill();
         f.answer = c.client.make(f.amount, f.chain, f.nonce);
-        check(f.answer.length == 466, "Make answers 466 bytes");
+        check(f.answer.length == 482, "Make answers 482 bytes");
         f.number = Ghost.u32pub(f.answer, 0);
         f.commitment = Arrays.copyOfRange(f.answer, 4, 36);
-        f.commitData = Arrays.copyOfRange(f.answer, 36, 466);
+        f.commitData = Arrays.copyOfRange(f.answer, 36, 482);
         return f;
     }
 
@@ -239,7 +239,7 @@ public final class CardTests {
             fill++;
             check(Ghost.u32pub(ans, 0) == fill, "fill number");
             same(Arrays.copyOfRange(ans, 4, 36), v.get("commitment"), "Make's commitment");
-            same(Arrays.copyOfRange(ans, 36, 466), v.get("commit_data"), "Make's commit data");
+            same(Arrays.copyOfRange(ans, 36, 482), v.get("commit_data"), "Make's commit data");
             same(Arrays.copyOfRange(ans, 38, 70), v.get("fingerprint"), "F in the commit data");
             same(c.client.commitData(), v.get("commit_data"), "COMMIT DATA gives the same bytes");
 
@@ -497,7 +497,7 @@ public final class CardTests {
         refused(0x6700, () -> c.client.send(0x30, 0, new byte[31], 0), "Check with 31 bytes");
         refused(0x6700, () -> c.client.send(0x30, 0, new byte[64], 0), "Check with the old 64 bytes");
         Fill f = make(c);
-        refused(0x6A86, () -> c.client.send(0x22, 431, null, 1), "Commit data past the end");
+        refused(0x6A86, () -> c.client.send(0x22, 447, null, 1), "Commit data past the end");
         check(c.client.identify().state == GhostCard.STATE_SEALED, "still sealed");
         openAndVerify(c, f);
     }
@@ -510,7 +510,7 @@ public final class CardTests {
         c.random.push(v.get("salt"));
         c.random.push(v.get("note_random"));
         byte[] ans = c.client.make(v.get("amount"), v.get("chain_id"), v.get("writer_nonce"));
-        same(Arrays.copyOfRange(ans, 36, 466), v.get("commit_data"), "Make read in 256-byte answers");
+        same(Arrays.copyOfRange(ans, 36, 482), v.get("commit_data"), "Make read in 256-byte answers");
         Statement s = verifiedCheck(c, pub);
         same(s.digest, Ghost.sha256(v.get("commit_data")), "digest");
         check(c.client.certificate().length == CERT_LEN, "certificate in 256-byte parts");
