@@ -6,7 +6,7 @@ import {
   type CoreAccountLookup,
   type RestoreBindings,
 } from '../../modules/ghost-core/account-lookup';
-import { getAccountState, getTip, rpcBatch, type FetchLike } from '../../lib/node/rpc';
+import { getAccountState, getGenesisHash, getTip, rpcBatch, type FetchLike } from '../../lib/node/rpc';
 
 const ADDRESS = '0xe5fbe4d8256744ec6fd55f2ce5bdfae7cbf355fd';
 const TIP_HASH = '0x' + 'ab'.repeat(32);
@@ -174,5 +174,18 @@ describe('node calls', () => {
 
     const http: FetchLike = async () => ({ ok: false, status: 502 }) as Response;
     await expect(rpcBatch('http://node', [['eth_blockNumber', []]], http)).rejects.toThrow('HTTP 502');
+  });
+
+  it('reads block 0 hash and rejects wrong heights or malformed hashes', async () => {
+    const genesis = `0x${'ab'.repeat(32)}`;
+    const ok = answering((calls) => calls.map((c) => ({ id: c.id, result: { number: '0x0', hash: genesis.toUpperCase().replace('0X', '0x') } })));
+    await expect(getGenesisHash('http://node', ok.fetch)).resolves.toBe(genesis);
+    expect(ok.bodies[0]).toEqual([{ jsonrpc: '2.0', id: 0, method: 'eth_getBlockByNumber', params: ['0x0', false] }]);
+
+    const wrongHeight = answering((calls) => calls.map((c) => ({ id: c.id, result: { number: '0x1', hash: genesis } })));
+    await expect(getGenesisHash('http://node', wrongHeight.fetch)).rejects.toThrow('block 0');
+
+    const badHash = answering((calls) => calls.map((c) => ({ id: c.id, result: { number: '0x0', hash: '0x12' } })));
+    await expect(getGenesisHash('http://node', badHash.fetch)).rejects.toThrow('malformed genesis hash');
   });
 });

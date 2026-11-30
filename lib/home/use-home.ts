@@ -5,8 +5,10 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
-import { fileCardActivity, subscribeCardActivity, withCardActivity } from '../ghost-card/card-activity';
+import { cardActivityOnChain, fileCardActivity, subscribeCardActivity, withCardActivity } from '../ghost-card/card-activity';
+import { buildNetwork } from '../network/build-network';
 import { jsonFile } from '../storage';
+import { defaultGenesisHash } from '../vanish/payments';
 import { subscribePending } from '../vanish/pending';
 import { paymentKit } from '../vanish/use-payment';
 import { sortActivity, type ActivityItem } from './activity';
@@ -70,8 +72,13 @@ export function useHome(
   return { view, refresh: async () => loader?.refresh() };
 }
 
-function readSaved(kit: ReturnType<typeof paymentKit>) {
-  return { items: savedActivity(kit), hashes: savedHashes(kit), credits: savedCredits(kit), cards: fileCardActivity().read() };
+function readSaved(kit: ReturnType<typeof paymentKit>, genesisHash: string | null) {
+  return {
+    items: savedActivity(kit, genesisHash),
+    hashes: savedHashes(kit, genesisHash),
+    credits: savedCredits(kit, genesisHash),
+    cards: cardActivityOnChain(fileCardActivity().read(), buildNetwork.chainId, genesisHash),
+  };
 }
 
 /**
@@ -79,12 +86,17 @@ function readSaved(kit: ReturnType<typeof paymentKit>) {
  * sends, Vanishes, Summons and Claims this phone saved that settled, failed or
  * conflicted, read again whenever a payment moves.
  */
-export function useActivity(nodeUrl: string, kept: readonly ActivityItem[]): ActivityItem[] {
+export function useActivity(
+  nodeUrl: string,
+  kept: readonly ActivityItem[],
+  genesisHash: string | null = defaultGenesisHash(buildNetwork.chainId),
+): ActivityItem[] {
   const kit = useMemo(() => paymentKit(nodeUrl), [nodeUrl]);
-  const [saved, setSaved] = useState(() => readSaved(kit));
+  const activeGenesis = genesisHash ?? defaultGenesisHash(buildNetwork.chainId);
+  const [saved, setSaved] = useState(() => readSaved(kit, activeGenesis));
 
   useEffect(() => {
-    const update = () => setSaved(readSaved(kit));
+    const update = () => setSaved(readSaved(kit, activeGenesis));
     update();
     const stopPending = subscribePending(update);
     const stopCards = subscribeCardActivity(update);
@@ -92,13 +104,16 @@ export function useActivity(nodeUrl: string, kept: readonly ActivityItem[]): Act
       stopPending();
       stopCards();
     };
-  }, [kit]);
+  }, [kit, activeGenesis]);
 
   // A card's change of balance shows as its one row, not its payments.
   return useMemo(
     () =>
       sortActivity(
-        withCardActivity(activityWithSaved(kept, saved.items, saved.hashes, Number.MAX_SAFE_INTEGER, saved.credits), saved.cards),
+        withCardActivity(
+          activityWithSaved(kept, saved.items, saved.hashes, Number.MAX_SAFE_INTEGER, saved.credits),
+          saved.cards,
+        ),
       ).slice(0, ACTIVITY_LIMIT),
     [kept, saved],
   );

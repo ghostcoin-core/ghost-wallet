@@ -9,7 +9,7 @@ import {
   startReveal,
   startSealedCardVanish,
 } from '../vanish/actions';
-import { advance, decodeDetails } from '../vanish/payments';
+import { advance, decodeDetails, onOtherChain } from '../vanish/payments';
 import { moveAlone, openShared, paymentsChanged, shared, stoppedVanish } from '../vanish/pending';
 import { statusOfStep } from '../vanish/status-mapping';
 import type { PaymentKit } from '../vanish/use-payment';
@@ -21,6 +21,13 @@ function vaultPayments(kit: PaymentKit, account: string): VaultPayments {
   const state = (id: string): PaymentState => {
     const sequence = openShared(kit, id);
     if (!sequence) {
+      return 'missing';
+    }
+    try {
+      if (onOtherChain(sequence.record())) {
+        return 'missing';
+      }
+    } catch {
       return 'missing';
     }
     if (stoppedVanish(id, kit.store) !== null) {
@@ -57,7 +64,10 @@ function vaultPayments(kit: PaymentKit, account: string): VaultPayments {
     vanishSavedInto(commitDataHex) {
       for (const id of kit.store.list()) {
         const saved = kit.store.load(id);
-        const details = saved ? decodeDetails(saved.intent.details) : null;
+        if (!saved || onOtherChain(saved)) {
+          continue;
+        }
+        const details = decodeDetails(saved.intent.details);
         if (details?.kind === 'vanish' && details.commitData === commitDataHex) {
           const now = state(id);
           return now !== 'failed' && now !== 'missing';

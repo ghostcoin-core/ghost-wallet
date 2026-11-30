@@ -1,8 +1,13 @@
 import { act, renderHook } from '@testing-library/react-native';
 
 import { usePendingPayments } from '../../lib/home/use-pending';
-import { savedActivity, savedCredits } from '../../lib/home/saved-activity';
-import { GHOST_DEV_CHAIN_ID, GHOST_PUBLIC_TEST_CHAIN_ID, buildNetwork } from '../../lib/network/build-network';
+import { savedActivity, savedCredits, savedHashes } from '../../lib/home/saved-activity';
+import {
+  GHOST_DEV_CHAIN_ID,
+  GHOST_PUBLIC_TEST_CHAIN_ID,
+  GHOST_PUBLIC_TEST_GENESIS_HASH,
+  buildNetwork,
+} from '../../lib/network/build-network';
 import { advanceSend, reservedNonce, signSend, startSend, type SendKit } from '../../lib/send/send-payment';
 import { ALREADY_SUMMONED_TEXT, signVanishAgain, startReveal, startVanish } from '../../lib/vanish/actions';
 import {
@@ -12,6 +17,7 @@ import {
   encodeDetails,
   onOtherChain,
   savedChainId,
+  savedGenesisHash,
   type PaymentDetails,
   type SendDetails,
 } from '../../lib/vanish/payments';
@@ -52,7 +58,9 @@ function fakeSequence(id: string, intent: CorePaymentIntent, step: number, recov
     record: () => record,
     step: () => record.step,
     recover: jest.fn(() => ({ tag: recovery })),
-    markBackedUp: jest.fn(),
+    markBackedUp: jest.fn(() => {
+      record.step = 1;
+    }),
     addAttempt: jest.fn(() => new ArrayBuffer(32)),
     markSent: jest.fn(() => {
       record.step = 3;
@@ -370,5 +378,159 @@ describe('a payment saved on this build’s chain', () => {
     expect(send.recover).toHaveBeenCalled();
     expect(send.markSent).toHaveBeenCalled();
     unmount();
+  });
+});
+
+describe('a same-chain-ID genesis reset', () => {
+  const OLD_GENESIS = '0xdfe4271f00000000000000000000000000000000000000000000000000000000';
+  const NEW_GENESIS = GHOST_PUBLIC_TEST_GENESIS_HASH;
+  const DEV_GENESIS_OLD = `0x${'11'.repeat(32)}`;
+  const DEV_GENESIS_NEW = `0x${'22'.repeat(32)}`;
+
+  it('saves block 0 genesisHash on new sends, Vanishes and reveals', async () => {
+    const { kit, node } = fakeKit();
+    node.block.mockImplementation(async (height: number) => ({ height, hash: DEV_GENESIS_NEW, baseFeePerGas: 7n, transactions: [] }));
+
+    const send = await startSend(kit, {
+      account: ACCOUNT,
+      to: `0x${'bb'.repeat(20)}`,
+      amountWei: 900n,
+      maxFeePerGas: null,
+      cached: null,
+    });
+    expect(savedDetails(send)).toMatchObject({ kind: 'send', chainId: OWN, genesisHash: DEV_GENESIS_NEW });
+
+    const { sequence: vanish } = await startVanish(kit, ACCOUNT, 500n);
+    expect(savedDetails(vanish)).toMatchObject({ kind: 'vanish', chainId: OWN, genesisHash: DEV_GENESIS_NEW });
+
+    const reveal = await startReveal(kit, 'typed key words', ACCOUNT, null);
+    expect(savedDetails(reveal)).toMatchObject({ kind: 'summon', chainId: OWN, genesisHash: DEV_GENESIS_NEW });
+  });
+
+  it('treats pre-reset public-testnet records (missing or older genesisHash) as another chain', () => {
+    const legacyPublic = { intent: accountIntent(0, sendDetails(GHOST_PUBLIC_TEST_CHAIN_ID.toString())) };
+    const oldGenesisPublic = {
+      intent: accountIntent(0, { ...sendDetails(GHOST_PUBLIC_TEST_CHAIN_ID.toString()), genesisHash: OLD_GENESIS }),
+    };
+    const currentGenesisPublic = {
+      intent: accountIntent(0, { ...sendDetails(GHOST_PUBLIC_TEST_CHAIN_ID.toString()), genesisHash: NEW_GENESIS }),
+    };
+    const malformedGenesis = {
+      intent: accountIntent(0, { ...sendDetails(GHOST_PUBLIC_TEST_CHAIN_ID.toString()), genesisHash: 'not-a-hash' }),
+    };
+
+    expect(savedGenesisHash({ genesisHash: undefined })).toBeUndefined();
+    expect(savedGenesisHash({ genesisHash: NEW_GENESIS.toUpperCase().replace('0X', '0x') })).toBe(NEW_GENESIS);
+    expect(savedGenesisHash({ genesisHash: 'bad' })).toBeNull();
+
+    // Missing genesisHash (saved before genesis tracking) on the public testnet is other-chain.
+    expect(onOtherChain(legacyPublic, GHOST_PUBLIC_TEST_CHAIN_ID)).toBe(true);
+    // Older genesisHash on the same chainId is other-chain.
+    expect(onOtherChain(oldGenesisPublic, GHOST_PUBLIC_TEST_CHAIN_ID)).toBe(true);
+    // Matching genesisHash is on the current chain.
+    expect(onOtherChain(currentGenesisPublic, GHOST_PUBLIC_TEST_CHAIN_ID)).toBe(false);
+    // Malformed genesisHash is always other-chain.
+    expect(onOtherChain(malformedGenesis, GHOST_PUBLIC_TEST_CHAIN_ID)).toBe(true);
+  });
+
+  it('ignores pre-reset and old-genesis histories when choosing nonces after a same-ID reset', async () => {
+    const { kit, core, node, saved } = fakeKit();
+    node.nonce.mockResolvedValue(0n);
+    node.block.mockImplementation(async (height: number) => ({
+      height,
+      hash: DEV_GENESIS_NEW,
+      baseFeePerGas: 7n,
+      transactions: [],
+    }));
+
+    // Existing upgraded-wallet history: pre-reset settled sends (0..20 without genesisHash),
+    // an older-genesis Vanish (nonce 21), and a stuck legacy send (nonce 22 without genesisHash).
+    for (let n = 0; n <= 20; n++) {
+      const details: SendDetails = { ...sendDetails(OWN), nonce: String(n) };
+      saved.set(`send-old-${n}`, fakeSequence(`send-old-${n}`, {
+        kind: 0,
+        identity: { tag: 'AccountNonce', inner: { account: new Uint8Array(20).fill(0xaa).buffer, nonce: BigInt(n) } },
+        details: encodeDetails(details),
+      }, 5));
+    }
+    const oldGenesisVanish: PaymentDetails = {
+      kind: 'vanish',
+      commitData: '0x0102',
+      amountWei: '500',
+      nonce: '21',
+      at: 1,
+      chainId: OWN,
+      genesisHash: DEV_GENESIS_OLD,
+    };
+    saved.set('vanish-old-21', fakeSequence('vanish-old-21', {
+      kind: 1,
+      identity: { tag: 'AccountNonce', inner: { account: new Uint8Array(20).fill(0xaa).buffer, nonce: 21n } },
+      details: encodeDetails(oldGenesisVanish),
+    }, 5));
+    const stuckLegacySend = fakeSequence('send-stuck-22', {
+      kind: 0,
+      identity: { tag: 'AccountNonce', inner: { account: new Uint8Array(20).fill(0xaa).buffer, nonce: 22n } },
+      details: encodeDetails({ ...sendDetails(OWN), nonce: '22' }),
+    }, 3, 'Send');
+    saved.set('send-stuck-22', stuckLegacySend);
+
+    // Against the live reset genesis, none of those pre-reset records reserve a nonce.
+    expect(reservedNonce(kit, ACCOUNT, DEV_GENESIS_NEW)).toBe(0n);
+
+    // A new plain Send picks nonce 0 (NOT 23) and tags itself with the new genesis hash.
+    const next = await startSend(kit, {
+      account: ACCOUNT,
+      to: `0x${'bb'.repeat(20)}`,
+      amountWei: 5n * 10n ** 18n,
+      maxFeePerGas: 5_000_000_000n,
+      cached: null,
+    });
+    expect(next.record().intent.identity).toMatchObject({ tag: 'AccountNonce', inner: { nonce: 0n } });
+    expect(savedDetails(next)).toMatchObject({ kind: 'send', nonce: '0', chainId: OWN, genesisHash: DEV_GENESIS_NEW });
+
+    // A second send on the SAME new genesis reserves nonce 1 (does not reuse 0).
+    expect(reservedNonce(kit, ACCOUNT, DEV_GENESIS_NEW)).toBe(1n);
+
+    // All existing pre-reset records remain preserved on disk and untouched.
+    expect(saved.has('send-stuck-22')).toBe(true);
+    expect(stuckLegacySend.recover).not.toHaveBeenCalled();
+    expect(stuckLegacySend.markSent).not.toHaveBeenCalled();
+
+    // Activity and savedHashes exclude records from the earlier genesis.
+    expect(savedActivity(kit, DEV_GENESIS_NEW)).toEqual([]);
+    expect(savedHashes(kit, DEV_GENESIS_NEW).size).toBe(0);
+    expect(pendingPayments(kit, DEV_GENESIS_NEW).find((p) => p.id === 'send-stuck-22')).toMatchObject({
+      otherNetwork: true,
+      stepText: OTHER_NETWORK_TEXT,
+    });
+
+    // Advancing the new send signs with nonce 0 and the new genesis hash.
+    await advanceSend(kit, next);
+    expect(core.signSend).toHaveBeenCalledWith(expect.objectContaining({ chainId: buildNetwork.chainId, nonce: 0n }));
+  });
+
+  it('never advances, signs or sends a record whose genesisHash differs from the live node', async () => {
+    const { kit, core, node } = fakeKit();
+    node.block.mockImplementation(async (height: number) => ({
+      height,
+      hash: DEV_GENESIS_NEW,
+      baseFeePerGas: 7n,
+      transactions: [],
+    }));
+
+    const oldSend = fakeSequence('send-old-gen', accountIntent(0, { ...sendDetails(OWN), genesisHash: DEV_GENESIS_OLD }), 1, 'Sign');
+    const sendResult = await advanceSend(kit, oldSend);
+    expect(sendResult.step).toBe(1);
+    expect(oldSend.recover).not.toHaveBeenCalled();
+    expect(core.signSend).not.toHaveBeenCalled();
+    expect(node.sendRaw).not.toHaveBeenCalled();
+    await expect(signSend(kit, { ...sendDetails(OWN), genesisHash: DEV_GENESIS_OLD })).rejects.toThrow(/another network/);
+
+    const oldVanish = fakeSequence('vanish-old-gen', accountIntent(1, { ...vanishDetails(OWN), genesisHash: DEV_GENESIS_OLD }), 3, 'Rebuild');
+    const vanishResult = await advance(kit.node, oldVanish, signVanishAgain(kit, oldVanish), null);
+    expect(vanishResult).toMatchObject({ otherNetwork: true });
+    expect(oldVanish.recover).not.toHaveBeenCalled();
+    expect(core.signVanish).not.toHaveBeenCalled();
+    await expect(signVanishAgain(kit, oldVanish)(100)).rejects.toThrow(/another network/);
   });
 });

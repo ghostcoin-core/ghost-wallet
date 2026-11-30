@@ -95,7 +95,13 @@ export default function SendScreen() {
         to: to.address,
         amountWei: amount.wei,
         maxFeePerGas: fee.name === 'known' ? fee.quote.maxFeePerGas : null,
-        cached: snapshot ? { nonce: snapshot.nonce, tipHeight: snapshot.tipHeight } : null,
+        cached: snapshot
+          ? {
+              nonce: snapshot.nonce,
+              tipHeight: snapshot.tipHeight,
+              ...(snapshot.genesisHash ? { genesisHash: snapshot.genesisHash } : {}),
+            }
+          : null,
       });
       reopenPayment(sequence.record().id);
       router.replace('/payment');

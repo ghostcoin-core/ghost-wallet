@@ -51,7 +51,13 @@ export default function HomeScreen() {
   const now = useNow();
   const snapshot = view.snapshot;
   // A card change still going through counts as done: the balance never jumps up and back.
-  const balanceWei = useCardBalance(nodeUrl, snapshot?.balanceWei ?? null, snapshot?.tipHeight ?? null, snapshot?.nonce ?? null);
+  const balanceWei = useCardBalance(
+    nodeUrl,
+    snapshot?.balanceWei ?? null,
+    snapshot?.tipHeight ?? null,
+    snapshot?.nonce ?? null,
+    snapshot?.genesisHash ?? null,
+  );
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.page} testID="home-screen">
@@ -160,7 +166,7 @@ export default function HomeScreen() {
 
           <View style={[styles.column, twoColumns && styles.rest]}>
             {twoColumns ? null : <SectionTitle>Activity</SectionTitle>}
-            <ActivityList nodeUrl={nodeUrl} kept={snapshot?.activity} />
+            <ActivityList nodeUrl={nodeUrl} kept={snapshot?.activity} genesisHash={snapshot?.genesisHash} />
           </View>
         </View>
 

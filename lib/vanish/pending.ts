@@ -13,9 +13,10 @@
 // key is confirmed written down or the Vanish is cancelled, and with the app.
 import type { CorePaymentSequence, CorePaymentStore, VanishBindings } from '../../modules/ghost-core';
 import { bytesToHex } from '../../modules/ghost-core/account-lookup';
+import { buildNetwork } from '../network/build-network';
 import { failureReason } from '../node/failure-reason';
 import { refusedMarks } from './payment-store';
-import { OTHER_NETWORK_TEXT, decodeDetails, onOtherChain } from './payments';
+import { OTHER_NETWORK_TEXT, decodeDetails, defaultGenesisHash, onOtherChain } from './payments';
 import { sendStatusLabel, sendStatusOf } from '../send/payment-status';
 import { hasReached } from '../send/reached';
 import { jsonFile, type JsonFile } from '../storage';
@@ -498,9 +499,12 @@ export type PendingPayment = {
   stepText: string;
 };
 
-function savedOnOtherChain(sequence: CorePaymentSequence): boolean {
+function savedOnOtherChain(
+  sequence: CorePaymentSequence,
+  genesisHash: string | null = defaultGenesisHash(buildNetwork.chainId),
+): boolean {
   try {
-    return onOtherChain(sequence.record());
+    return onOtherChain(sequence.record(), buildNetwork.chainId, genesisHash);
   } catch {
     return false;
   }
@@ -515,7 +519,10 @@ export function heldStepText(step: HeldStep): string {
  * first. A Vanish still waiting for its key to be written down shows only
  * while the core holds that key. A send reads queued until the node holds it.
  */
-export function pendingPayments(kit: Kit | null): PendingPayment[] {
+export function pendingPayments(
+  kit: Kit | null,
+  genesisHash: string | null = defaultGenesisHash(buildNetwork.chainId),
+): PendingPayment[] {
   if (!kit) {
     return [];
   }
@@ -545,7 +552,7 @@ export function pendingPayments(kit: Kit | null): PendingPayment[] {
       continue;
     }
     const amount = paymentAmountWei(sequence);
-    const otherNetwork = savedOnOtherChain(sequence);
+    const otherNetwork = savedOnOtherChain(sequence, genesisHash);
     pending.push({
       id,
       kind,

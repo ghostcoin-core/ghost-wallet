@@ -101,6 +101,10 @@ export function fakeKit() {
     savePayload: () => {},
     loadPayload: () => undefined,
   };
-  const node = { chainId: async () => buildNetwork.chainId, nonce: async () => 7n };
+  const node = {
+    chainId: async () => buildNetwork.chainId,
+    block: async (height: number) => ({ height, hash: `0x${'47'.repeat(32)}`, baseFeePerGas: 1n, transactions: [] }),
+    nonce: async () => 7n,
+  };
   return { kit: { core, store, node, nodeUrl: 'http://127.0.0.1:8547' }, started, records };
 }

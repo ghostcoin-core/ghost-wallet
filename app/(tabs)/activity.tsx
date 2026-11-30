@@ -25,7 +25,7 @@ export default function ActivityScreen() {
       }
     >
       <Title>Activity</Title>
-      <ActivityList nodeUrl={nodeUrl} kept={view.snapshot?.activity} />
+      <ActivityList nodeUrl={nodeUrl} kept={view.snapshot?.activity} genesisHash={view.snapshot?.genesisHash} />
     </Screen>
   );
 }

@@ -2,6 +2,7 @@ import {
   DEV_NETWORK,
   GHOST_DEV_CHAIN_ID,
   GHOST_PUBLIC_TEST_CHAIN_ID,
+  GHOST_PUBLIC_TEST_GENESIS_HASH,
   RELEASE_NETWORK,
   RELEASE_NODE_URLS,
   offersTestGhost,
@@ -49,6 +50,8 @@ describe('the release network', () => {
     expect(network.chainId).toBe(6777972n);
     expect(network.chainId).toBe(GHOST_PUBLIC_TEST_CHAIN_ID);
     expect(network.chainId).not.toBe(DEV_NETWORK.chainId);
+    expect(network.genesisHash).toBe(GHOST_PUBLIC_TEST_GENESIS_HASH);
+    expect(network.genesisHash).toBe('0x55e21eefc811cd2a463619c39284ded25eec129124ce02a6326f864bcc3e03eb');
     expect(network.realValue).toBe(false);
     expect(network.minimumDifficulty).toBe(4096n);
   });
@@ -64,6 +67,7 @@ describe('the dev network', () => {
     expect(DEV_NETWORK.nodeUrls).toEqual(['http://192.168.1.36:8547']);
     expect(DEV_NETWORK.chainId).toBe(6777971n);
     expect(DEV_NETWORK.chainId).toBe(GHOST_DEV_CHAIN_ID);
+    expect(DEV_NETWORK.genesisHash).toBeNull();
     expect(DEV_NETWORK.minimumDifficulty).toBe(1n);
     expect(DEV_NETWORK.realValue).toBe(false);
   });

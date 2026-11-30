@@ -17,7 +17,12 @@ import type {
   VanishBindings,
 } from '../../modules/ghost-core';
 import { bytesToHex, hexToBytes } from '../../modules/ghost-core/account-lookup';
-import { GHOST_DEV_CHAIN_ID, buildNetwork } from '../network/build-network';
+import {
+  GHOST_DEV_CHAIN_ID,
+  GHOST_PUBLIC_TEST_CHAIN_ID,
+  GHOST_PUBLIC_TEST_GENESIS_HASH,
+  buildNetwork,
+} from '../network/build-network';
 import type { CoinTree } from './coin-tree';
 import { readSpentMarkers } from './coin-pages';
 import type { NodeReceipt, VanishNode } from './node';
@@ -47,11 +52,13 @@ export function buffer(hex: string): ArrayBuffer {
 /**
  * What a payment needs to be rebuilt, saved in its intent. Public data only.
  * `chainId` is the chain it was made for, in decimal; one saved before it
- * was written down is a dev-chain payment.
+ * was written down is a dev-chain payment. `genesisHash` is block 0's hash
+ * (lowercase 0x + 64 hex digits), distinguishing chains that share a chain id
+ * across a genesis reset.
  */
 export type PaymentDetails =
-  | { kind: 'vanish'; commitData: string; amountWei: string; nonce: string; at: number; chainId?: string }
-  | { kind: 'summon' | 'claim'; amountWei: string; feeWei: string; marker: string; at: number; chainId?: string }
+  | { kind: 'vanish'; commitData: string; amountWei: string; nonce: string; at: number; chainId?: string; genesisHash?: string }
+  | { kind: 'summon' | 'claim'; amountWei: string; feeWei: string; marker: string; at: number; chainId?: string; genesisHash?: string }
   | SendDetails;
 
 /**
@@ -68,7 +75,15 @@ export type SendDetails = {
   fromHeight: number;
   at: number;
   chainId?: string;
+  genesisHash?: string;
 };
+
+const GENESIS_HASH = /^0x[0-9a-f]{64}$/i;
+
+/** Normalizes a 32-byte block 0 hash to lowercase `0x…`, or null when malformed. */
+export function normalizeGenesisHash(value: unknown): string | null {
+  return typeof value === 'string' && GENESIS_HASH.test(value) ? value.toLowerCase() : null;
+}
 
 /**
  * The chain a payment was saved for: the dev chain when its details do not
@@ -83,13 +98,65 @@ export function savedChainId(details: Pick<PaymentDetails, 'chainId'>): bigint |
 }
 
 /**
- * Whether `record` was saved for another chain than this build's: such a
- * payment is kept, but never signed or sent from here. A record whose
- * details do not read is left to the core, as before.
+ * Block 0's hash a payment was saved for: lowercase `0x…` when present and
+ * valid, undefined when saved before genesis hashes were written down, or null
+ * when malformed.
  */
-export function onOtherChain(record: Pick<CorePaymentRecord, 'intent'>, chainId: bigint = buildNetwork.chainId): boolean {
+export function savedGenesisHash(details: Pick<PaymentDetails, 'genesisHash'>): string | undefined | null {
+  const saved = details.genesisHash;
+  if (saved === undefined) {
+    return undefined;
+  }
+  return normalizeGenesisHash(saved);
+}
+
+/** The pinned genesis hash for `chainId`, or null when that chain has none. */
+export function defaultGenesisHash(chainId: bigint = buildNetwork.chainId): string | null {
+  if (chainId === buildNetwork.chainId) {
+    return buildNetwork.genesisHash;
+  }
+  return chainId === GHOST_PUBLIC_TEST_CHAIN_ID ? GHOST_PUBLIC_TEST_GENESIS_HASH : null;
+}
+
+/**
+ * Whether saved chain metadata belongs to another chain than `(chainId, genesisHash)`:
+ * another chain id, a malformed genesis hash, or — whenever a concrete genesis
+ * hash is known — a missing or different genesis hash.
+ */
+export function detailsOnOtherChain(
+  details: Pick<PaymentDetails, 'chainId' | 'genesisHash'>,
+  chainId: bigint = buildNetwork.chainId,
+  genesisHash: string | null = defaultGenesisHash(chainId),
+): boolean {
+  if (savedChainId(details) !== chainId) {
+    return true;
+  }
+  const savedGenesis = savedGenesisHash(details);
+  if (savedGenesis === null) {
+    return true;
+  }
+  if (genesisHash !== null) {
+    const expected = normalizeGenesisHash(genesisHash);
+    if (expected === null || savedGenesis !== expected) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether `record` was saved for another chain (or another genesis of the same
+ * chain id) than `(chainId, genesisHash)`: such a payment is kept, but never
+ * signed, sent or counted in nonces from here. A record whose details do not
+ * read is left to the core, as before.
+ */
+export function onOtherChain(
+  record: Pick<CorePaymentRecord, 'intent'>,
+  chainId: bigint = buildNetwork.chainId,
+  genesisHash: string | null = defaultGenesisHash(chainId),
+): boolean {
   const details = decodeDetails(record.intent.details);
-  return details !== null && savedChainId(details) !== chainId;
+  return details !== null && detailsOnOtherChain(details, chainId, genesisHash);
 }
 
 /** How Home lists a payment saved for another chain. */
@@ -315,6 +382,14 @@ export async function advance(
   if (onOtherChain(record)) {
     const step = sequence.step();
     return { status: statusOfStep(step), step, needsKey: false, needsBackup: false, otherNetwork: true };
+  }
+  const details = decodeDetails(record.intent.details);
+  if (details && savedGenesisHash(details) !== undefined && typeof node.block === 'function') {
+    const genesis = await node.block(0);
+    if (onOtherChain(record, buildNetwork.chainId, genesis.hash)) {
+      const step = sequence.step();
+      return { status: statusOfStep(step), step, needsKey: false, needsBackup: false, otherNetwork: true };
+    }
   }
   const view = await chainSnapshot(node, record, tree);
   const recovery = sequence.recover(view);

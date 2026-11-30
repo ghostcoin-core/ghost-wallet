@@ -20,7 +20,9 @@
 // going through is changed again on top of it.
 import { bytesToHex } from '../../modules/ghost-core/account-lookup';
 import { hexToBytes, type CardKeyStore } from '../../modules/ghost-nfc/java-card';
+import { buildNetwork } from '../network/build-network';
 import { jsonFile } from '../storage';
+import { defaultGenesisHash, detailsOnOtherChain } from '../vanish/payments';
 import { noteChange, squareRows, type CardActivityStore } from './card-activity';
 import type { CoinOnChain } from './chain';
 import {
@@ -64,6 +66,9 @@ export type CardChange = {
   /** The Vanish into the new coin. */
   vanishId: string | null;
   at: number;
+  /** The chain and block 0 hash the change belongs to. */
+  chainId?: string;
+  genesisHash?: string;
 };
 
 /** Where a saved payment is. */
@@ -252,6 +257,15 @@ function newChangeId(store: ChangeStore, activity?: CardActivityStore): string {
   return id;
 }
 
+/** Saved changes that belong to `chainId` (and its pinned genesis, if any). */
+function changesOnChain(
+  changes: readonly CardChange[],
+  chainId: bigint = buildNetwork.chainId,
+  genesisHash: string | null = defaultGenesisHash(chainId),
+): CardChange[] {
+  return changes.filter((c) => !detailsOnOtherChain(c, chainId, genesisHash));
+}
+
 /**
  * A change whose card made its new key but which was not saved as made (the
  * app was killed in between): the card is sealed at the next fill, for the
@@ -259,40 +273,58 @@ function newChangeId(store: ChangeStore, activity?: CardActivityStore): string {
  * is the change's new coin, so it is saved as made and finishes as usual.
  */
 async function adoptMade(deps: VaultDeps, cardId: string, fill: number, amountWei: bigint | null, commitData: Uint8Array) {
-  const made = deps.changes
-    .read()
-    .find(
-      (c) =>
-        c.cardId === cardId &&
-        c.commitData === null &&
-        c.afterWei !== '0' &&
-        c.oldFill + 1 === fill &&
-        amountWei !== null &&
-        BigInt(c.afterWei) === amountWei,
-    );
+  const made = changesOnChain(deps.changes.read(), deps.card.chainId).find(
+    (c) =>
+      c.cardId === cardId &&
+      c.commitData === null &&
+      c.afterWei !== '0' &&
+      c.oldFill + 1 === fill &&
+      amountWei !== null &&
+      BigInt(c.afterWei) === amountWei,
+  );
   if (made) {
     await save(deps.changes, { ...made, commitData: bytesToHex(commitData), newFill: fill });
   }
 }
 
-/** Whether a saved change already brings the coin with `marker` home. */
-function claimed(deps: Pick<VaultDeps, 'changes'>, marker: string): boolean {
-  return deps.changes.read().some((c) => c.oldMarker === marker && !(c.commitData === null && c.afterWei !== '0'));
+/** Whether a saved change on this chain already brings the coin with `marker` home. */
+function claimed(
+  deps: Pick<VaultDeps, 'changes'> & { card?: Pick<GhostCardDeps, 'chainId'> },
+  marker: string,
+): boolean {
+  const chainId = deps.card?.chainId ?? buildNetwork.chainId;
+  return changesOnChain(deps.changes.read(), chainId).some(
+    (c) => c.oldMarker === marker && !(c.commitData === null && c.afterWei !== '0'),
+  );
 }
 
-/** A change whose hold did not finish: the card was opened (or cleared) but has no new coin yet. */
-function unfinishedOn(changes: readonly CardChange[], cardId: string, fill: number): CardChange | null {
-  return changes.find((c) => c.cardId === cardId && c.oldFill === fill && c.commitData === null && c.afterWei !== '0') ?? null;
+/** A change on this chain whose hold did not finish: the card was opened (or cleared) but has no new coin yet. */
+function unfinishedOn(
+  changes: readonly CardChange[],
+  cardId: string,
+  fill: number,
+  chainId: bigint = buildNetwork.chainId,
+): CardChange | null {
+  return (
+    changesOnChain(changes, chainId).find(
+      (c) => c.cardId === cardId && c.oldFill === fill && c.commitData === null && c.afterWei !== '0',
+    ) ?? null
+  );
 }
 
 /** Whether a coin the chain does not show yet is on its way: a change or a Vanish on this phone pays it. */
-function onItsWay(deps: Pick<VaultDeps, 'changes' | 'payments'>, commitData: Uint8Array | null, besides?: CardChange): boolean {
+function onItsWay(
+  deps: Pick<VaultDeps, 'changes' | 'payments'> & { card?: Pick<GhostCardDeps, 'chainId'> },
+  commitData: Uint8Array | null,
+  besides?: CardChange,
+): boolean {
   if (!commitData) {
     return false;
   }
   const hex = bytesToHex(commitData);
+  const chainId = deps.card?.chainId ?? buildNetwork.chainId;
   return (
-    deps.changes.read().some((c) => c !== besides && c.commitData === hex && !changeFailed(deps, c)) ||
+    changesOnChain(deps.changes.read(), chainId).some((c) => c !== besides && c.commitData === hex && !changeFailed(deps, c)) ||
     (deps.payments?.vanishSavedInto(hex) ?? false)
   );
 }
@@ -364,7 +396,7 @@ async function hold(
   minimumWei: bigint,
 ): Promise<ChangeResult> {
   let only: { cardId: Uint8Array; fill: number } | undefined;
-  if (deps.changes.read().some((c) => c.commitData === null && c.afterWei !== '0')) {
+  if (changesOnChain(deps.changes.read(), deps.card.chainId).some((c) => c.commitData === null && c.afterWei !== '0')) {
     // A change on this phone may have made its card's new key without saving
     // it. The card is read first, without opening it, so that coin is saved
     // before anything can open it; then only that card is opened.
@@ -413,7 +445,7 @@ async function hold(
         chain = null;
       }
     }
-    const unfinished = unfinishedOn(deps.changes.read(), bytesToHex(cardId), fill);
+    const unfinished = unfinishedOn(deps.changes.read(), bytesToHex(cardId), fill, deps.card.chainId);
     if (unfinished) {
       // A hold cut off before: the same coin, the balance it had.
       resumed = unfinished;
@@ -454,7 +486,7 @@ async function hold(
     cardId = opened.blank.cardId;
     fill = opened.blank.fill;
     cardNumber = opened.blank.cardNumber;
-    const unfinished = unfinishedOn(deps.changes.read(), bytesToHex(cardId), fill);
+    const unfinished = unfinishedOn(deps.changes.read(), bytesToHex(cardId), fill, deps.card.chainId);
     if (unfinished) {
       // Cleared in a hold cut off before it made the new key.
       resumed = unfinished;
@@ -469,7 +501,7 @@ async function hold(
     fill = opened.reuse.fill;
     cardNumber = opened.status?.kind === 'opened' ? opened.status.cardNumber : '';
     // A hold cut off here before is over: its coin was taken off elsewhere.
-    const unfinished = unfinishedOn(deps.changes.read(), bytesToHex(cardId), fill);
+    const unfinished = unfinishedOn(deps.changes.read(), bytesToHex(cardId), fill, deps.card.chainId);
     if (unfinished) {
       if (unfinished.oldMarker) {
         keys.forgetKeptCardKey(tagOf(unfinished.oldMarker));
@@ -500,6 +532,7 @@ async function hold(
   }
   payments.forgetHeldKey();
 
+  const genesisHash = defaultGenesisHash(deps.card.chainId);
   const change: CardChange = {
     id: resumed?.id ?? newChangeId(deps.changes, deps.activity),
     cardId: bytesToHex(cardId),
@@ -515,6 +548,8 @@ async function hold(
     summonId: null,
     vanishId: null,
     at: Date.now(),
+    chainId: deps.card.chainId.toString(),
+    ...(genesisHash ? { genesisHash } : {}),
   };
   await save(deps.changes, change);
 
@@ -580,10 +615,11 @@ async function moveAll(deps: VaultDeps): Promise<void> {
       // Squared at the next move.
     }
   }
+  const genesisHash = defaultGenesisHash(deps.card.chainId);
   for (const saved of [...deps.changes.read()]) {
     // Read again: a hold may have replaced it meanwhile.
     const change = deps.changes.read().find((c) => c.id === saved.id);
-    if (!change) {
+    if (!change || detailsOnOtherChain(change, deps.card.chainId, genesisHash)) {
       continue;
     }
     try {
@@ -786,13 +822,17 @@ function balanceOfStatus(status: GhostCardStatus): CardBalance {
  * balance, never a card state. A card whose last change is still going
  * through shows the balance it will hold.
  */
-export function cardBalance(deps: Pick<VaultDeps, 'changes' | 'payments'>, check: CheckResult): CardBalance {
+export function cardBalance(
+  deps: Pick<VaultDeps, 'changes' | 'payments'> & { card?: Pick<GhostCardDeps, 'chainId'> },
+  check: CheckResult,
+): CardBalance {
   const { status, statement } = check;
   if (!statement) {
     return balanceOfStatus(status);
   }
+  const chainId = deps.card?.chainId ?? buildNetwork.chainId;
   const cardId = bytesToHex(statement.cardId);
-  const unfinished = unfinishedOn(deps.changes.read(), cardId, statement.fill);
+  const unfinished = unfinishedOn(deps.changes.read(), cardId, statement.fill, chainId);
   if (unfinished && (status.kind === 'blank' || status.kind === 'opened')) {
     // A hold cut off before it made the new key: the old balance, still safe.
     return { kind: 'holds', cardNumber: statement.cardNumber, amountWei: BigInt(unfinished.beforeWei), updating: false };
@@ -815,9 +855,9 @@ export function cardBalance(deps: Pick<VaultDeps, 'changes' | 'payments'>, check
       warning: OPENED_ELSEWHERE,
     };
   }
-  const made = deps.changes
-    .read()
-    .find((c) => c.cardId === cardId && c.commitData === null && c.afterWei !== '0' && c.oldFill + 1 === statement.fill);
+  const made = changesOnChain(deps.changes.read(), chainId).find(
+    (c) => c.cardId === cardId && c.commitData === null && c.afterWei !== '0' && c.oldFill + 1 === statement.fill,
+  );
   if (status.kind === 'not-on-chain' && made && BigInt(made.afterWei) === status.amountWei) {
     // Made its new key just before the app was stopped: finished at the next hold.
     return { kind: 'holds', cardNumber: status.cardNumber, amountWei: status.amountWei, updating: true };
@@ -884,9 +924,16 @@ export type PaymentAtReading = 'in-reading' | 'not-yet' | 'failed';
  * shows the wallet down 2 at once, never up 3 and then down 5. Fees are left
  * out; they show when the payments land.
  */
-export function pendingCardChange(changes: readonly CardChange[], at: (paymentId: string) => PaymentAtReading): bigint {
+export function pendingCardChange(
+  changes: readonly CardChange[],
+  at: (paymentId: string) => PaymentAtReading,
+  genesisHash: string | null = defaultGenesisHash(buildNetwork.chainId),
+): bigint {
   let total = 0n;
   for (const c of changes) {
+    if (detailsOnOtherChain(c, buildNetwork.chainId, genesisHash)) {
+      continue;
+    }
     const after = BigInt(c.afterWei);
     if (after > 0n && c.commitData === null) {
       // Cut off before the card made its new key: nothing has moved yet.

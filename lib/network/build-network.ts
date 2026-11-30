@@ -9,6 +9,10 @@ export const GHOST_DEV_CHAIN_ID = 6777971n;
 /** The Ghost public test network (the internal net's id plus one): the chain of release builds. */
 export const GHOST_PUBLIC_TEST_CHAIN_ID = 6777972n;
 
+/** Block 0's hash of the Ghost public test network (matching seal/src/node_list.rs). */
+export const GHOST_PUBLIC_TEST_GENESIS_HASH =
+  '0x55e21eefc811cd2a463619c39284ded25eec129124ce02a6326f864bcc3e03eb';
+
 /** A block the header sync starts from instead of block 0. */
 export type NetworkCheckpoint = {
   height: number;
@@ -19,6 +23,8 @@ export type BuildNetwork = {
   name: 'dev' | 'release';
   /** The chain the nodes must report. */
   chainId: bigint;
+  /** Block 0's hash (0x + 64 lowercase hex digits) when this build pins one; null when genesis is created fresh. */
+  genesisHash: string | null;
   /** The nodes to ask, in order; the first is the default node in settings. */
   nodeUrls: readonly string[];
   /** Where the header sync starts; null starts at block 0. */
@@ -50,6 +56,8 @@ export const RELEASE_NODE_URLS: readonly string[] = [
 export const DEV_NETWORK: BuildNetwork = {
   name: 'dev',
   chainId: GHOST_DEV_CHAIN_ID,
+  // The local test chain creates a fresh genesis when started.
+  genesisHash: null,
   nodeUrls: [DEV_NODE_URL],
   // The test chain is short: the sync starts at block 0.
   checkpoint: null,
@@ -67,6 +75,7 @@ export const DEV_NETWORK: BuildNetwork = {
 export const RELEASE_NETWORK: BuildNetwork = {
   name: 'release',
   chainId: GHOST_PUBLIC_TEST_CHAIN_ID,
+  genesisHash: GHOST_PUBLIC_TEST_GENESIS_HASH,
   nodeUrls: RELEASE_NODE_URLS,
   // Pinned once the public test network's checkpoint block is published.
   checkpoint: null,

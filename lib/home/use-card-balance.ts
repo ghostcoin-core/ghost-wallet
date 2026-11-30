@@ -4,6 +4,8 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { fileChanges, pendingCardChange, subscribeChanges, type PaymentAtReading } from '../ghost-card/vault';
+import { buildNetwork } from '../network/build-network';
+import { defaultGenesisHash, onOtherChain } from '../vanish/payments';
 import { openShared, subscribePending } from '../vanish/pending';
 import { statusOfStep } from '../vanish/status-mapping';
 import { paymentKit, type PaymentKit } from '../vanish/use-payment';
@@ -16,7 +18,13 @@ import { paymentKit, type PaymentKit } from '../vanish/use-payment';
  * block (or settled) at or below the reading's tip; the payment's own moves
  * take that back within seconds if its block is dropped.
  */
-function atReading(kit: PaymentKit | null, tipHeight: number, nonce: number, id: string): PaymentAtReading {
+function atReading(
+  kit: PaymentKit | null,
+  tipHeight: number,
+  nonce: number,
+  id: string,
+  genesisHash: string | null,
+): PaymentAtReading {
   const sequence = kit ? openShared(kit, id) : null;
   if (!sequence) {
     // Gone from this phone: never made, so nothing of it is to come.
@@ -28,6 +36,9 @@ function atReading(kit: PaymentKit | null, tipHeight: number, nonce: number, id:
       return 'failed';
     }
     const record = sequence.record();
+    if (onOtherChain(record, buildNetwork.chainId, genesisHash)) {
+      return 'failed';
+    }
     const identity = record.intent.identity;
     if (identity.tag === 'AccountNonce') {
       return BigInt(nonce) > identity.inner.nonce ? 'in-reading' : 'not-yet';
@@ -47,8 +58,10 @@ export function useCardBalance(
   balanceWei: string | null,
   tipHeight: number | null,
   nonce: number | null,
+  genesisHash: string | null = defaultGenesisHash(buildNetwork.chainId),
 ): string | null {
   const kit = useMemo(() => paymentKit(nodeUrl), [nodeUrl]);
+  const activeGenesis = genesisHash ?? defaultGenesisHash(buildNetwork.chainId);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const bump = () => setTick((n) => n + 1);
@@ -65,7 +78,11 @@ export function useCardBalance(
     }
     let change = 0n;
     try {
-      change = pendingCardChange(fileChanges().read(), (id) => atReading(kit, tipHeight, nonce, id));
+      change = pendingCardChange(
+        fileChanges().read(),
+        (id) => atReading(kit, tipHeight, nonce, id, activeGenesis),
+        activeGenesis,
+      );
     } catch {
       change = 0n;
     }
@@ -73,5 +90,5 @@ export function useCardBalance(
     return (shown < 0n ? 0n : shown).toString();
     // `tick`: read again whenever a change or a payment moves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kit, balanceWei, tipHeight, nonce, tick]);
+  }, [kit, balanceWei, tipHeight, nonce, activeGenesis, tick]);
 }

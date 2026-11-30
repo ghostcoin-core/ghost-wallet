@@ -6,7 +6,8 @@ import { useRouter } from 'expo-router';
 import { useSyncExternalStore } from 'react';
 import { StyleSheet, Text } from 'react-native';
 
-import { cardPaymentIds, fileCardActivity, subscribeCardActivity } from '../lib/ghost-card/card-activity';
+import { cardActivityOnChain, cardPaymentIds, fileCardActivity, subscribeCardActivity } from '../lib/ghost-card/card-activity';
+import { buildNetwork } from '../lib/network/build-network';
 import { describeActivity, type ActivityItem, type ActivityRow } from '../lib/home/activity';
 import { formatSignedGhost } from '../lib/home/balance-format';
 import { useActivity, useNow } from '../lib/home/use-home';
@@ -64,14 +65,22 @@ function PendingRowView({ payment, first, onOpen }: { payment: PendingPayment; f
  * The account's activity: its pending payments, then `kept` (the activity of
  * the saved balance snapshot) joined with what the saved records show.
  */
-export function ActivityList({ nodeUrl, kept }: { nodeUrl: string; kept: readonly ActivityItem[] | undefined }) {
+export function ActivityList({
+  nodeUrl,
+  kept,
+  genesisHash,
+}: {
+  nodeUrl: string;
+  kept: readonly ActivityItem[] | undefined;
+  genesisHash?: string | null;
+}) {
   const router = useRouter();
   const cards = useSyncExternalStore(subscribeCardActivity, () => fileCardActivity().read());
   // A card change's own payments show only as its row, below.
-  const hidden = cardPaymentIds(cards);
-  const pending = usePendingPayments(nodeUrl).filter((payment) => !hidden.has(payment.id));
+  const hidden = cardPaymentIds(cardActivityOnChain(cards, buildNetwork.chainId, genesisHash));
+  const pending = usePendingPayments(nodeUrl, genesisHash).filter((payment) => !hidden.has(payment.id));
   const now = useNow();
-  const activity = useActivity(nodeUrl, kept ?? NO_ACTIVITY);
+  const activity = useActivity(nodeUrl, kept ?? NO_ACTIVITY, genesisHash);
   const rows = activity.map((item) => describeActivity(item, now));
 
   return (
