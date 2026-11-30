@@ -5,7 +5,9 @@
 // holding 1 that has 2 added shows "Added to card −2", never a Summon of 1 and
 // a Vanish of 3. The rows stay after the change finishes, in a JSON file of
 // public data (amounts and payment ids).
+import { buildNetwork } from '../network/build-network';
 import { jsonFile } from '../storage';
+import { defaultGenesisHash, detailsOnOtherChain } from '../vanish/payments';
 import type { ActivityItem } from '../home/activity';
 
 export type CardActivityEntry = {
@@ -21,6 +23,9 @@ export type CardActivityEntry = {
   done: boolean;
   /** It finished without the card's new coin being paid: nothing went onto the card. */
   failed?: boolean;
+  /** The chain and block 0 hash the change belongs to. */
+  chainId?: string;
+  genesisHash?: string;
 };
 
 export type CardActivityStore = {
@@ -96,6 +101,8 @@ export type ChangeForActivity = {
    * payment of its own: it is never hidden under the row.
    */
   oldCounted: boolean;
+  chainId?: string;
+  genesisHash?: string;
 };
 
 let journal: Promise<unknown> = Promise.resolve();
@@ -122,6 +129,8 @@ export function noteChange(
         ids.add(id);
       }
     }
+    const chainId = change.chainId ?? old?.chainId;
+    const genesisHash = change.genesisHash ?? old?.genesisHash;
     const entry: CardActivityEntry = {
       id: change.id,
       kind: after >= before ? 'add' : 'take',
@@ -130,6 +139,8 @@ export function noteChange(
       paymentIds: [...ids],
       done: done || (old?.done ?? false),
       ...(failed || old?.failed ? { failed: true } : {}),
+      ...(chainId ? { chainId } : {}),
+      ...(genesisHash ? { genesisHash } : {}),
     };
     if (
       old &&
@@ -177,6 +188,15 @@ export function squareRows(store: CardActivityStore, saved: readonly { id: strin
   });
   journal = next.catch(() => undefined);
   return next;
+}
+
+/** Card rows saved for this build's chain and genesis. */
+export function cardActivityOnChain(
+  entries: readonly CardActivityEntry[],
+  chainId: bigint = buildNetwork.chainId,
+  genesisHash: string | null = defaultGenesisHash(chainId),
+): CardActivityEntry[] {
+  return entries.filter((e) => !detailsOnOtherChain(e, chainId, genesisHash));
 }
 
 /** Every payment a card row stands for. */

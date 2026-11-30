@@ -2,6 +2,8 @@
 // refreshed from the node in the background. Nothing waits on the node: the
 // cached view is there before the first answer, and a failed refresh keeps it
 // and says how old it is.
+import { buildNetwork } from '../network/build-network';
+import { normalizeGenesisHash } from '../vanish/payments';
 import { mergeActivity, parseActivityItem, sortActivity, type ActivityItem } from './activity';
 import { formatAge } from './balance-format';
 import type { ScanHistory } from './history';
@@ -16,6 +18,8 @@ export type HomeSnapshot = {
   version: typeof SNAPSHOT_VERSION;
   nodeUrl: string;
   address: string;
+  /** Block 0's hash (lowercase 0x + 64 hex), when known: prevents reusing pre-reset state on the same node URL. */
+  genesisHash?: string;
   /** The balance in wei, as decimal digits. */
   balanceWei: string;
   nonce: number;
@@ -35,6 +39,8 @@ export type AccountReading = {
   balanceWei: string;
   nonce: number;
   tipHeight: number;
+  /** Block 0's hash of the chain this reading came from, when read. */
+  genesisHash?: string;
 };
 
 export type HomeView = {
@@ -59,20 +65,27 @@ function isCount(value: unknown): value is number {
 }
 
 /**
- * The cached snapshot if it is well formed and belongs to this node and this
- * account; null otherwise. A balance from another node or account is never
- * shown.
+ * The cached snapshot if it is well formed and belongs to this node, this
+ * account and this genesis; null otherwise. A balance from another node,
+ * account or pre-reset genesis is never shown.
  */
-export function readCachedSnapshot(raw: unknown, nodeUrl: string, address: string): HomeSnapshot | null {
+export function readCachedSnapshot(
+  raw: unknown,
+  nodeUrl: string,
+  address: string,
+  expectedGenesisHash: string | null = buildNetwork.genesisHash,
+): HomeSnapshot | null {
   if (typeof raw !== 'object' || raw === null) {
     return null;
   }
   const s = raw as Record<string, unknown>;
+  const savedGenesis = s.genesisHash === undefined ? undefined : normalizeGenesisHash(s.genesisHash);
   if (
     s.version !== SNAPSHOT_VERSION ||
     s.nodeUrl !== nodeUrl ||
     typeof s.address !== 'string' ||
     s.address.toLowerCase() !== address.toLowerCase() ||
+    savedGenesis === null ||
     typeof s.balanceWei !== 'string' ||
     !/^[0-9]+$/.test(s.balanceWei) ||
     !isCount(s.nonce) ||
@@ -83,11 +96,18 @@ export function readCachedSnapshot(raw: unknown, nodeUrl: string, address: strin
   ) {
     return null;
   }
+  if (expectedGenesisHash !== null) {
+    const expected = normalizeGenesisHash(expectedGenesisHash);
+    if (expected === null || savedGenesis !== expected) {
+      return null;
+    }
+  }
   const activity = s.activity.map(parseActivityItem).filter((item): item is ActivityItem => item !== null);
   return {
     version: SNAPSHOT_VERSION,
     nodeUrl,
     address: s.address,
+    ...(savedGenesis ? { genesisHash: savedGenesis } : {}),
     balanceWei: s.balanceWei,
     nonce: s.nonce,
     tipHeight: s.tipHeight,
@@ -98,9 +118,12 @@ export function readCachedSnapshot(raw: unknown, nodeUrl: string, address: strin
 }
 
 /**
- * The snapshot after a reading. Cached activity is kept. When the balance
- * went up while the account sent nothing (same nonce), the difference came in
- * and is added as a received payment from an unknown sender.
+ * The snapshot after a reading. Cached activity is kept on the same genesis.
+ * If block 0's hash changed (a genesis reset on the same node URL), cached
+ * activity and `historyHeight` start fresh so pre-reset history is dropped and
+ * the new chain is scanned. When the balance went up while the account sent
+ * nothing (same nonce on the same genesis), the difference came in and is
+ * added as a received payment from an unknown sender.
  */
 export function applyReading(
   previous: HomeSnapshot | null,
@@ -109,9 +132,12 @@ export function applyReading(
   address: string,
   now: number,
 ): HomeSnapshot {
-  let activity = previous?.activity ?? [];
-  if (previous && reading.nonce === previous.nonce) {
-    const gained = BigInt(reading.balanceWei) - BigInt(previous.balanceWei);
+  const nextGenesis = normalizeGenesisHash(reading.genesisHash);
+  const reset = previous !== null && nextGenesis !== null && previous.genesisHash !== nextGenesis;
+  const prior = reset ? null : previous;
+  let activity = prior?.activity ?? [];
+  if (prior && reading.nonce === prior.nonce) {
+    const gained = BigInt(reading.balanceWei) - BigInt(prior.balanceWei);
     if (gained > 0n) {
       const received: ActivityItem = {
         id: `received-${reading.tipHeight}-${now}`,
@@ -120,21 +146,23 @@ export function applyReading(
         amountWei: gained.toString(),
         state: 'done',
         at: now,
-        blocks: { after: previous.tipHeight, upTo: Math.max(previous.tipHeight, reading.tipHeight) },
+        blocks: { after: prior.tipHeight, upTo: Math.max(prior.tipHeight, reading.tipHeight) },
       };
       activity = [received, ...activity];
     }
   }
+  const genesisHash = nextGenesis ?? prior?.genesisHash;
   return {
     version: SNAPSHOT_VERSION,
     nodeUrl,
     address,
+    ...(genesisHash ? { genesisHash } : {}),
     balanceWei: reading.balanceWei,
     nonce: reading.nonce,
     tipHeight: reading.tipHeight,
     checkedAt: now,
     activity: sortActivity(activity).slice(0, ACTIVITY_LIMIT),
-    ...(previous?.historyHeight === undefined ? {} : { historyHeight: previous.historyHeight }),
+    ...(prior?.historyHeight === undefined ? {} : { historyHeight: prior.historyHeight }),
   };
 }
 

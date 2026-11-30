@@ -11,9 +11,10 @@ import { AppState } from 'react-native';
 import { accountZeroAddress } from '../account';
 import { changePaymentIds, moveChanges } from '../ghost-card/vault';
 import { vaultDeps } from '../ghost-card/vault-deps';
+import { buildNetwork } from '../network/build-network';
 import { advanceSend, asSendKit } from '../send/send-payment';
 import { signVanishAgain } from '../vanish/actions';
-import { advance } from '../vanish/payments';
+import { advance, defaultGenesisHash } from '../vanish/payments';
 import {
   moveAlone,
   openShared,
@@ -68,15 +69,19 @@ async function movePending(kit: PaymentKit, pending: readonly PendingPayment[]) 
   }
 }
 
-export function usePendingPayments(nodeUrl: string): PendingPayment[] {
+export function usePendingPayments(
+  nodeUrl: string,
+  genesisHash: string | null = defaultGenesisHash(buildNetwork.chainId),
+): PendingPayment[] {
   const kit = useMemo(() => paymentKit(nodeUrl), [nodeUrl]);
-  const [pending, setPending] = useState<PendingPayment[]>(() => pendingPayments(kit));
+  const activeGenesis = genesisHash ?? defaultGenesisHash(buildNetwork.chainId);
+  const [pending, setPending] = useState<PendingPayment[]>(() => pendingPayments(kit, activeGenesis));
 
   useEffect(() => {
-    const read = () => setPending(pendingPayments(kit));
+    const read = () => setPending(pendingPayments(kit, activeGenesis));
     read();
     return subscribePending(read);
-  }, [kit]);
+  }, [kit, activeGenesis]);
 
   useEffect(() => {
     if (!kit) {
@@ -88,7 +93,7 @@ export function usePendingPayments(nodeUrl: string): PendingPayment[] {
         return;
       }
       running = true;
-      void movePending(kit, pendingPayments(kit)).finally(() => {
+      void movePending(kit, pendingPayments(kit, activeGenesis)).finally(() => {
         running = false;
       });
     };
@@ -103,7 +108,7 @@ export function usePendingPayments(nodeUrl: string): PendingPayment[] {
       clearInterval(timer);
       subscription.remove();
     };
-  }, [kit]);
+  }, [kit, activeGenesis]);
 
   return pending;
 }

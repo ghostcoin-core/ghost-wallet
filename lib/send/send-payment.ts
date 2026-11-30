@@ -20,7 +20,7 @@ import {
 } from '../../modules/ghost-core';
 import { bytesToHex } from '../../modules/ghost-core/account-lookup';
 import { buildNetwork } from '../network/build-network';
-import { checkedChainId } from '../vanish/actions';
+import { WRONG_NETWORK_TEXT, checkedChain } from '../vanish/actions';
 import { readAccountTx, vanishNode } from '../vanish/node';
 import { documentPaymentFiles, paymentStore } from '../vanish/payment-store';
 import {
@@ -29,13 +29,16 @@ import {
   chainSnapshot,
   coreReceipt,
   decodeDetails,
+  defaultGenesisHash,
+  detailsOnOtherChain,
   encodeDetails,
   newPaymentId,
+  normalizeGenesisHash,
   noteMove,
   onOtherChain,
   recoveryTag,
   resendNewest,
-  savedChainId,
+  savedGenesisHash,
   sendAttempt,
   type SendDetails,
 } from '../vanish/payments';
@@ -102,7 +105,11 @@ export async function quoteFee(kit: SendKit): Promise<FeeQuote> {
  * new send never takes it. A Vanish whose new key is not written down yet
  * holds none: it may still be dropped.
  */
-export function reservedNonce(kit: Pick<PaymentKit, 'core' | 'store'>, account: string): bigint {
+export function reservedNonce(
+  kit: Pick<PaymentKit, 'core' | 'store'>,
+  account: string,
+  genesisHash: string | null = defaultGenesisHash(buildNetwork.chainId),
+): bigint {
   let next = 0n;
   let ids: string[];
   try {
@@ -120,8 +127,8 @@ export function reservedNonce(kit: Pick<PaymentKit, 'core' | 'store'>, account: 
       continue;
     }
     const record = sequence.record();
-    if (onOtherChain(record)) {
-      // Its nonce is another chain's.
+    if (onOtherChain(record, buildNetwork.chainId, genesisHash)) {
+      // Its nonce belongs to another chain or an earlier genesis.
       continue;
     }
     const { identity } = record.intent;
@@ -143,19 +150,37 @@ export const NOTHING_KNOWN =
 /**
  * The nonce of the next send: the node's count of the account's transactions
  * (pending ones too), or with the node out of reach the count Home last saw,
- * and never one a saved payment holds.
+ * and never one a saved payment on this chain and genesis holds.
  */
-export async function nextNonce(kit: SendKit, account: string, cachedNonce: number | null): Promise<bigint> {
+export async function nextNonce(
+  kit: SendKit,
+  account: string,
+  cachedNonce: number | null,
+  genesisHash?: string | null,
+): Promise<bigint> {
   let known: bigint | null = null;
+  let resolvedGenesis: string | null = genesisHash !== undefined ? genesisHash : defaultGenesisHash(buildNetwork.chainId);
   try {
     known = await kit.node.nonce(account);
-  } catch {
+    if (genesisHash === undefined) {
+      try {
+        resolvedGenesis = (await checkedChain(kit)).genesisHash;
+      } catch (error) {
+        if (error instanceof Error && error.message === WRONG_NETWORK_TEXT) {
+          throw error;
+        }
+      }
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message === WRONG_NETWORK_TEXT) {
+      throw error;
+    }
     known = cachedNonce === null ? null : BigInt(cachedNonce);
   }
   if (known === null) {
     throw new Error(NOTHING_KNOWN);
   }
-  const reserved = reservedNonce(kit, account);
+  const reserved = reservedNonce(kit, account, resolvedGenesis);
   return known > reserved ? known : reserved;
 }
 
@@ -167,8 +192,8 @@ export type NewSend = {
   amountWei: bigint;
   /** The fee rate the person reviewed; null when the node was out of reach. */
   maxFeePerGas: bigint | null;
-  /** What Home last saw: the account's nonce and the tip, or null. */
-  cached: { nonce: number; tipHeight: number } | null;
+  /** What Home last saw: the account's nonce, tip and block 0 hash, or null. */
+  cached: { nonce: number; tipHeight: number; genesisHash?: string | null } | null;
 };
 
 /**
@@ -177,7 +202,16 @@ export type NewSend = {
  * here, so this works with the node out of reach.
  */
 export async function startSend(kit: SendKit, send: NewSend, now: number = Date.now()): Promise<CorePaymentSequence> {
-  const nonce = await nextNonce(kit, send.account, send.cached?.nonce ?? null);
+  let genesisHash: string | null = defaultGenesisHash(buildNetwork.chainId) ?? normalizeGenesisHash(send.cached?.genesisHash);
+  try {
+    genesisHash = (await checkedChain(kit)).genesisHash;
+  } catch (error) {
+    if (error instanceof Error && error.message === WRONG_NETWORK_TEXT) {
+      throw error;
+    }
+    // Out of reach: keep the build's pinned genesis or Home's cached genesis.
+  }
+  const nonce = await nextNonce(kit, send.account, send.cached?.nonce ?? null, genesisHash);
   let fromHeight = send.cached?.tipHeight ?? 0;
   try {
     fromHeight = await kit.node.tipHeight();
@@ -194,6 +228,7 @@ export async function startSend(kit: SendKit, send: NewSend, now: number = Date.
     at: now,
     // Saved with the node out of reach too: it is signed only once a node of this chain is reached.
     chainId: buildNetwork.chainId.toString(),
+    ...(genesisHash ? { genesisHash } : {}),
   };
   const sequence = shared(
     kit.core.PaymentSequence.start(kit.store, newPaymentId('send', now), sendIntent(send.account, nonce, details)),
@@ -209,23 +244,22 @@ export async function startSend(kit: SendKit, send: NewSend, now: number = Date.
  * fee rate the person reviewed.
  */
 export async function signSend(kit: SendKit, details: SendDetails): Promise<ArrayBuffer> {
-  if (savedChainId(details) !== buildNetwork.chainId) {
+  if (detailsOnOtherChain(details)) {
     throw new Error('this send was saved on another network');
   }
-  const chainId = await checkedChainId(kit);
+  const { chainId, genesisHash } = await checkedChain(kit);
+  if (savedGenesisHash(details) !== undefined && detailsOnOtherChain(details, chainId, genesisHash)) {
+    throw new Error('this send was saved on another network');
+  }
   const tip = await kit.node.tipHeight();
-  const [genesis, block, priority] = await Promise.all([
-    kit.node.block(0),
-    kit.node.block(tip),
-    kit.node.maxPriorityFeePerGas(),
-  ]);
+  const [block, priority] = await Promise.all([kit.node.block(tip), kit.node.maxPriorityFeePerGas()]);
   let maxFeePerGas = 2n * block.baseFeePerGas + priority;
   if (details.maxFeePerGas !== null && maxFeePerGas > BigInt(details.maxFeePerGas)) {
     maxFeePerGas = BigInt(details.maxFeePerGas);
   }
   const signed = kit.core.signSend({
     chainId,
-    genesisHash: buffer(genesis.hash),
+    genesisHash: buffer(genesisHash),
     nonce: BigInt(details.nonce),
     recipient: buffer(details.to),
     amountWei: details.amountWei,
@@ -304,6 +338,14 @@ export async function advanceSend(kit: SendKit, sequence: CorePaymentSequence): 
     const step = sequence.step();
     return { step, status: sendStatusOf(step, hasReached(record.id)) };
   }
+  const savedDetails = decodeDetails(record.intent.details);
+  if (savedDetails && savedGenesisHash(savedDetails) !== undefined && typeof kit.node.block === 'function') {
+    const genesis = await kit.node.block(0);
+    if (onOtherChain(record, buildNetwork.chainId, genesis.hash)) {
+      const step = sequence.step();
+      return { step, status: sendStatusOf(step, hasReached(record.id)) };
+    }
+  }
   const view = await sendChainView(kit, record);
   const tag = recoveryTag(sequence.recover(view).tag);
   switch (tag) {
@@ -381,7 +423,11 @@ export async function cancelStuck(kit: SendKit, sequence: CorePaymentSequence): 
   }
   const account = bytesToHex(identity.inner.account);
   const stuck = readAccountTx(bytesToHex(stuckBytes));
-  const chainId = await checkedChainId(kit);
+  const { chainId, genesisHash } = await checkedChain(kit);
+  const cancelDetails = decodeDetails(record.intent.details);
+  if (cancelDetails && savedGenesisHash(cancelDetails) !== undefined && onOtherChain(record, chainId, genesisHash)) {
+    throw new Error('this payment was saved on another network');
+  }
   if (stuck.chainId !== chainId || stuck.nonce !== identity.inner.nonce) {
     throw new Error('the payment to cancel does not read as this payment');
   }
@@ -402,11 +448,7 @@ export async function cancelStuck(kit: SendKit, sequence: CorePaymentSequence): 
     throw new Error('a cancel would cost more fee than this payment could, so it is not signed');
   }
   const tip = await kit.node.tipHeight();
-  const [genesis, block, priority] = await Promise.all([
-    kit.node.block(0),
-    kit.node.block(tip),
-    kit.node.maxPriorityFeePerGas(),
-  ]);
+  const [block, priority] = await Promise.all([kit.node.block(tip), kit.node.maxPriorityFeePerGas()]);
   if (priority > maxPriorityFeePerGas || 2n * block.baseFeePerGas + priority > maxFeePerGas) {
     throw new Error(
       `the test node asks for a higher fee than a cancel pays (at most ${CANCEL_FEE_BUMP_PERCENT}% above this payment's own), so nothing was signed or sent`,
@@ -414,7 +456,7 @@ export async function cancelStuck(kit: SendKit, sequence: CorePaymentSequence): 
   }
   const signed = kit.core.signSend({
     chainId,
-    genesisHash: buffer(genesis.hash),
+    genesisHash: buffer(genesisHash),
     nonce: identity.inner.nonce,
     recipient: buffer(account),
     amountWei: CANCEL_WEI.toString(),

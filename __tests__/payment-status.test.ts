@@ -157,8 +157,17 @@ function buffer(hex: string): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
-function details(nonce: number, maxFeePerGas: string | null = '5000000000'): SendDetails {
-  return { kind: 'send', to: RECIPIENT, amountWei: '25000000000000000000', nonce: String(nonce), maxFeePerGas, fromHeight: 90, at: 1 };
+function details(nonce: number, maxFeePerGas: string | null = '5000000000', genesisHash: string | null = GENESIS): SendDetails {
+  return {
+    kind: 'send',
+    to: RECIPIENT,
+    amountWei: '25000000000000000000',
+    nonce: String(nonce),
+    maxFeePerGas,
+    fromHeight: 90,
+    at: 1,
+    ...(genesisHash ? { genesisHash } : {}),
+  };
 }
 
 /**
@@ -382,6 +391,33 @@ describe('a new send', () => {
       cached: null,
     });
     expect(sequence.record().intent.identity).toMatchObject({ inner: { nonce: 8n } });
+  });
+
+  it('ignores saved payments from an earlier genesis (or without genesisHash) when choosing a nonce', async () => {
+    const legacyIntent: CorePaymentIntent = {
+      kind: 0,
+      identity: { tag: 'AccountNonce', inner: { account: buffer(ACCOUNT), nonce: 22n } },
+      details: encodeDetails(details(22, '5000000000', null)),
+    };
+    const oldGenesisIntent: CorePaymentIntent = {
+      kind: 0,
+      identity: { tag: 'AccountNonce', inner: { account: buffer(ACCOUNT), nonce: 15n } },
+      details: encodeDetails(details(15, '5000000000', `0x${'11'.repeat(32)}`)),
+    };
+    const saved = {
+      'send-legacy': fakeSequence('send-legacy', legacyIntent, 'Sent'),
+      'send-old-gen': fakeSequence('send-old-gen', oldGenesisIntent, 'Settled'),
+    };
+    const { kit, node } = fakeKit({ value: true }, saved);
+    node.nonce.mockResolvedValueOnce(0n);
+    const sequence = await startSend(kit, {
+      account: ACCOUNT,
+      to: RECIPIENT,
+      amountWei: 5n * 10n ** 18n,
+      maxFeePerGas: 5_000_000_000n,
+      cached: null,
+    });
+    expect(sequence.record().intent.identity).toMatchObject({ inner: { nonce: 0n } });
   });
 
   it('cannot be queued when the account was never seen and the node is out of reach', async () => {

@@ -147,6 +147,21 @@ export function getTip(url: string, fetchImpl?: FetchLike): Promise<Tip> {
   });
 }
 
+/** Block 0's hash (`0x` and 64 lowercase hex digits). */
+export function getGenesisHash(url: string, fetchImpl?: FetchLike): Promise<string> {
+  return atNode(url, async () => {
+    const [block] = await rpcBatch(url, [['eth_getBlockByNumber', ['0x0', false]]], fetchImpl);
+    const { number, hash } = (block ?? {}) as { number?: unknown; hash?: unknown };
+    if (Number(quantity(number, 'block height')) !== 0) {
+      throw new Error('the node sent another block than block 0');
+    }
+    if (typeof hash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(hash)) {
+      throw new Error('the node sent a malformed genesis hash');
+    }
+    return hash.toLowerCase();
+  });
+}
+
 /**
  * An account's balance and nonce at one block hash (EIP-1898, canonical
  * only), in one batch so both belong to the same block.

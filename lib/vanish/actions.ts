@@ -12,9 +12,12 @@ import type { VanishNode } from './node';
 import {
   buffer,
   decodeDetails,
+  defaultGenesisHash,
   newPaymentId,
+  normalizeGenesisHash,
   onOtherChain,
   revealIntent,
+  savedGenesisHash,
   vanishIntent,
   type PaymentDetails,
   type Rebuild,
@@ -24,6 +27,8 @@ import { stepName } from './status-mapping';
 import type { PaymentKit } from './use-payment';
 import { treeAtTip } from './use-payment';
 
+export const WRONG_NETWORK_TEXT = 'the node is not the Ghost test network';
+
 /**
  * The node must be this build's test chain (`expected`): the internal net in
  * dev builds, the public test network in release builds. The core signs and
@@ -32,9 +37,32 @@ import { treeAtTip } from './use-payment';
 export async function checkedChainId(kit: PaymentKit, expected: bigint = buildNetwork.chainId): Promise<bigint> {
   const chainId = await kit.node.chainId();
   if (chainId !== expected) {
-    throw new Error('the node is not the Ghost test network');
+    throw new Error(WRONG_NETWORK_TEXT);
   }
   return chainId;
+}
+
+/**
+ * Verifies the node's chain id and block 0 hash against this build's network
+ * (checking genesis hash whenever one is pinned) and returns both.
+ */
+export async function checkedChain(
+  kit: PaymentKit,
+  expectedChainId: bigint = buildNetwork.chainId,
+  expectedGenesisHash: string | null = defaultGenesisHash(expectedChainId),
+): Promise<{ chainId: bigint; genesisHash: string }> {
+  const [chainId, genesis] = await Promise.all([kit.node.chainId(), kit.node.block(0)]);
+  if (chainId !== expectedChainId) {
+    throw new Error(WRONG_NETWORK_TEXT);
+  }
+  const genesisHash = normalizeGenesisHash(genesis.hash);
+  if (genesisHash === null) {
+    throw new Error('the node sent a malformed genesis hash');
+  }
+  if (expectedGenesisHash !== null && genesisHash !== expectedGenesisHash.toLowerCase()) {
+    throw new Error(WRONG_NETWORK_TEXT);
+  }
+  return { chainId, genesisHash };
 }
 
 /** The smallest Vanish at the node's tip: four Summon fees. */
@@ -125,9 +153,13 @@ export async function startSealedCardVanish(
     throw new Error('a card is filled with more than nothing');
   }
   const commitHex = bytesToHex(commitData);
+  const { chainId, genesisHash } = await checkedChain(kit);
   for (const id of kit.store.list()) {
     const saved = kit.store.load(id);
-    const details = saved ? decodeDetails(saved.intent.details) : null;
+    if (!saved || onOtherChain(saved, chainId, genesisHash)) {
+      continue;
+    }
+    const details = decodeDetails(saved.intent.details);
     if (details?.kind === 'vanish' && details.commitData === commitHex) {
       if (details.amountWei !== amountWei.toString()) {
         throw new Error('this card is already being filled with another amount');
@@ -135,7 +167,6 @@ export async function startSealedCardVanish(
       return { sequence: kit.core.PaymentSequence.open(kit.store, id), again: true };
     }
   }
-  const chainId = await checkedChainId(kit);
   const nonce = await kit.node.nonce(account);
   const details: PaymentDetails = {
     kind: 'vanish',
@@ -144,6 +175,7 @@ export async function startSealedCardVanish(
     nonce: nonce.toString(),
     at: Date.now(),
     chainId: chainId.toString(),
+    genesisHash,
   };
   const sequence = kit.core.PaymentSequence.start(kit.store, newPaymentId('vanish'), vanishIntent(account, nonce, details));
   // The Seal wrote the key to the card and read it back before it answered.
@@ -158,7 +190,7 @@ async function startPrepared<T>(
   key: 'words' | 'card',
   then: (sequence: CorePaymentSequence) => T,
 ): Promise<T> {
-  const chainId = await checkedChainId(kit);
+  const { chainId, genesisHash } = await checkedChain(kit);
   const nonce = await kit.node.nonce(account);
   const commit =
     key === 'card'
@@ -171,6 +203,7 @@ async function startPrepared<T>(
     nonce: nonce.toString(),
     at: Date.now(),
     chainId: chainId.toString(),
+    genesisHash,
   };
   try {
     const sequence = kit.core.PaymentSequence.start(kit.store, newPaymentId('vanish'), vanishIntent(account, nonce, details));
@@ -202,12 +235,14 @@ export function signVanishAgain(kit: PaymentKit, sequence: CorePaymentSequence):
     if (!details || details.kind !== 'vanish') {
       throw new Error('the saved Vanish cannot be read');
     }
-    const [chainId, genesis, block, priority] = await Promise.all([
-      checkedChainId(kit),
-      kit.node.block(0),
+    const [{ chainId, genesisHash }, block, priority] = await Promise.all([
+      checkedChain(kit),
       kit.node.block(tip),
       kit.node.maxPriorityFeePerGas(),
     ]);
+    if (savedGenesisHash(details) !== undefined && onOtherChain(record, chainId, genesisHash)) {
+      throw new Error('this Vanish was saved on another network');
+    }
     const maxFeePerGas = vanishMaxFeePerGas(block.baseFeePerGas, priority);
     const gasLimit = kit.core.vanishGasLimit();
     // Never signed while the account cannot pay for it: after a restart a
@@ -221,7 +256,7 @@ export function signVanishAgain(kit: PaymentKit, sequence: CorePaymentSequence):
     }
     const signed = kit.core.signVanish({
       chainId,
-      genesisHash: buffer(genesis.hash),
+      genesisHash: buffer(genesisHash),
       nonce: BigInt(details.nonce),
       commitData: buffer(details.commitData),
       amountWei: details.amountWei,
@@ -306,15 +341,15 @@ export async function proveReveal(
   key: KeySource,
   account: string,
   outWei: bigint | null,
-): Promise<{ envelope: ArrayBuffer; validUntil: bigint; marker: string; feeWei: string; outWei: string }> {
-  const chainId = await checkedChainId(kit);
+): Promise<{ envelope: ArrayBuffer; validUntil: bigint; marker: string; feeWei: string; outWei: string; genesisHash: string }> {
+  const { chainId, genesisHash } = await checkedChain(kit);
   // A proof's path needs every leaf of the tree.
   const { tree, tip } = await treeAtTip(kit, chainId, { complete: true });
   const window = kit.core.feeWindow(BigInt(tip));
-  const [genesis, reference] = await Promise.all([kit.node.block(0), kit.node.block(Number(window.referenceHeight))]);
+  const reference = await kit.node.block(Number(window.referenceHeight));
   const request = {
     chainId,
-    genesisHash: buffer(genesis.hash),
+    genesisHash: buffer(genesisHash),
     recipient: buffer(account),
     baseFeeRefWei: reference.baseFeePerGas.toString(),
     outWei: outWei === null ? undefined : outWei.toString(),
@@ -329,6 +364,7 @@ export async function proveReveal(
     marker: bytesToHex(proved.marker),
     feeWei: proved.feeWei,
     outWei: proved.outWei,
+    genesisHash,
   };
 }
 
@@ -369,7 +405,7 @@ export async function startReveal(
   // A Summon or Claim of this coin already saved and not yet in a block (its
   // send failed, or its window passed): the new proof joins it as its next
   // attempt, so one coin is never two payments.
-  const saved = savedRevealOf(kit, kind, proved.marker, proved.outWei);
+  const saved = savedRevealOf(kit, kind, proved.marker, proved.outWei, proved.genesisHash);
   if (saved) {
     return joinSavedReveal(kit, saved, proved);
   }
@@ -381,6 +417,7 @@ export async function startReveal(
     at: Date.now(),
     // The node was checked to be this build's chain when it was proved.
     chainId: buildNetwork.chainId.toString(),
+    genesisHash: proved.genesisHash,
   };
   const sequence = kit.core.PaymentSequence.start(kit.store, newPaymentId(kind), revealIntent(kind, proved.marker, details));
   // The key (typed, or on its card) is the backup: nothing more to save before sending.
@@ -408,6 +445,7 @@ export function savedRevealOf(
   kind: 'summon' | 'claim',
   marker: string,
   outWei: string,
+  genesisHash: string | null = defaultGenesisHash(buildNetwork.chainId),
 ): CorePaymentSequence | null {
   let ids: string[];
   try {
@@ -429,7 +467,7 @@ export function savedRevealOf(
       continue;
     }
     const step = stepName(sequence.step());
-    if (onOtherChain(record) || (step !== 'BackedUp' && step !== 'Signed' && step !== 'Sent')) {
+    if (onOtherChain(record, buildNetwork.chainId, genesisHash) || (step !== 'BackedUp' && step !== 'Signed' && step !== 'Sent')) {
       continue;
     }
     const details = decodeDetails(record.intent.details);
@@ -503,6 +541,9 @@ export function proveRevealAgain(kit: PaymentKit, sequence: CorePaymentSequence,
       throw new Error('the saved Summon cannot be read');
     }
     const proved = await proveReveal(kit, key, account, details.kind === 'claim' ? BigInt(details.amountWei) : null);
+    if (savedGenesisHash(details) !== undefined && onOtherChain(record, buildNetwork.chainId, proved.genesisHash)) {
+      throw new Error('this Summon was saved on another network');
+    }
     if (proved.marker !== details.marker) {
       throw new Error('this key does not hold the coin of this Summon');
     }

@@ -302,4 +302,76 @@ describe('applyReading', () => {
     const next = applyReading(snapshot(), reading({ balanceWei: (8n * GHOST).toString() }), NODE, ADDRESS, T0);
     expect(readCachedSnapshot(JSON.parse(JSON.stringify(next)), NODE, ADDRESS)).toEqual(next);
   });
+
+  it('drops pre-reset cached snapshot when a pinned genesis hash is expected', () => {
+    const GENESIS_OLD = `0x${'11'.repeat(32)}`;
+    const GENESIS_NEW = `0x${'22'.repeat(32)}`;
+    // Pre-reset legacy snapshot with no genesisHash is dropped when a genesis is pinned.
+    expect(readCachedSnapshot(snapshot(), NODE, ADDRESS, GENESIS_NEW)).toBeNull();
+    // Snapshot from an older genesis on the same node URL is dropped.
+    expect(readCachedSnapshot(snapshot({ genesisHash: GENESIS_OLD }), NODE, ADDRESS, GENESIS_NEW)).toBeNull();
+    // Snapshot from the matching genesis is kept.
+    expect(readCachedSnapshot(snapshot({ genesisHash: GENESIS_NEW }), NODE, ADDRESS, GENESIS_NEW)).toEqual(
+      snapshot({ genesisHash: GENESIS_NEW }),
+    );
+    // Malformed genesisHash is always dropped.
+    expect(readCachedSnapshot({ ...snapshot(), genesisHash: 'not-a-hash' }, NODE, ADDRESS, null)).toBeNull();
+  });
+
+  it('resets cached activity and historyHeight when block 0 hash changes on the same node URL', async () => {
+    const GENESIS_OLD = `0x${'11'.repeat(32)}`;
+    const GENESIS_NEW = `0x${'22'.repeat(32)}`;
+    const preResetItem: ActivityItem = {
+      id: 'pre-reset',
+      direction: 'sent',
+      counterparty: ADDRESS,
+      amountWei: '5',
+      state: 'done',
+      at: T0 - 5_000,
+    };
+    const oldSnapshot = snapshot({
+      genesisHash: GENESIS_OLD,
+      balanceWei: (1n * GHOST).toString(),
+      nonce: 22,
+      tipHeight: 50_000,
+      activity: [preResetItem],
+      historyHeight: 50_000,
+    });
+    const next = applyReading(
+      oldSnapshot,
+      reading({ genesisHash: GENESIS_NEW, balanceWei: (10n * GHOST).toString(), nonce: 0, tipHeight: 364 }),
+      NODE,
+      ADDRESS,
+      T0,
+    );
+    expect(next.genesisHash).toBe(GENESIS_NEW);
+    expect(next.nonce).toBe(0);
+    expect(next.activity).toEqual([]);
+    expect(next.historyHeight).toBeUndefined();
+
+    // Same-nonce balance increase across a genesis reset must not invent a synthetic received row.
+    const sameNonceReset = applyReading(
+      snapshot({ genesisHash: GENESIS_OLD, balanceWei: (1n * GHOST).toString(), nonce: 0, activity: [preResetItem] }),
+      reading({ genesisHash: GENESIS_NEW, balanceWei: (10n * GHOST).toString(), nonce: 0, tipHeight: 5 }),
+      NODE,
+      ADDRESS,
+      T0,
+    );
+    expect(sameNonceReset.activity).toEqual([]);
+
+    // HomeLoader re-runs scanHistory on the reset chain because historyHeight was cleared.
+    const scanHistory = jest.fn(async () => []);
+    const loader = new HomeLoader({
+      nodeUrl: NODE,
+      address: ADDRESS,
+      cache: memoryCache(oldSnapshot),
+      readAccount: async () => reading({ genesisHash: GENESIS_NEW, balanceWei: (10n * GHOST).toString(), nonce: 0, tipHeight: 364 }),
+      scanHistory,
+      now: () => T0,
+    });
+    await loader.refresh();
+    await loader.historyLoaded();
+    expect(scanHistory).toHaveBeenCalledWith(NODE, ADDRESS, 364, ACTIVITY_LIMIT);
+    expect(loader.view().snapshot?.historyHeight).toBe(364);
+  });
 });

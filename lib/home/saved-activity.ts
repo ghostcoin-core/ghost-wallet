@@ -5,7 +5,8 @@
 // step it is at (lib/vanish/pending.ts), so no payment shows twice.
 import type { CorePaymentRecord, CorePaymentStore, VanishBindings } from '../../modules/ghost-core';
 import { bytesToHex } from '../../modules/ghost-core/account-lookup';
-import { decodeDetails, onOtherChain } from '../vanish/payments';
+import { buildNetwork } from '../network/build-network';
+import { decodeDetails, defaultGenesisHash, onOtherChain } from '../vanish/payments';
 import { kindOfId, openShared } from '../vanish/pending';
 import { stepName } from '../vanish/status-mapping';
 import { activityStateFromStep, sortActivity, type ActivityItem } from './activity';
@@ -78,7 +79,10 @@ export function savedActivityItem(id: string, record: CorePaymentRecord, step: n
 }
 
 /** The settled, failed and conflicted payments this phone saved, as Activity lists them. */
-export function savedActivity(kit: Kit | null): ActivityItem[] {
+export function savedActivity(
+  kit: Kit | null,
+  genesisHash: string | null = defaultGenesisHash(buildNetwork.chainId),
+): ActivityItem[] {
   const items: ActivityItem[] = [];
   for (const id of savedIds(kit)) {
     const sequence = kit ? openShared(kit, id) : null;
@@ -87,7 +91,7 @@ export function savedActivity(kit: Kit | null): ActivityItem[] {
     }
     try {
       const record = sequence.record();
-      if (onOtherChain(record)) {
+      if (onOtherChain(record, buildNetwork.chainId, genesisHash)) {
         // It settled (or failed) on another chain than the one this build shows.
         continue;
       }
@@ -103,14 +107,20 @@ export function savedActivity(kit: Kit | null): ActivityItem[] {
 }
 
 /**
- * Every transaction a saved payment made, still going or not: one found on
- * chain is the same payment and is not listed again.
+ * Every transaction a saved payment made on this chain, still going or not:
+ * one found on chain is the same payment and is not listed again.
  */
-export function savedHashes(kit: Kit | null): Set<string> {
+export function savedHashes(
+  kit: Kit | null,
+  genesisHash: string | null = defaultGenesisHash(buildNetwork.chainId),
+): Set<string> {
   const hashes = new Set<string>();
   for (const id of savedIds(kit)) {
     const record = kit ? recordOf(kit, id) : null;
-    for (const hash of record ? hashesOf(record) : []) {
+    if (!record || onOtherChain(record, buildNetwork.chainId, genesisHash)) {
+      continue;
+    }
+    for (const hash of hashesOf(record)) {
       hashes.add(hash);
     }
   }
@@ -129,7 +139,10 @@ export type SavedCredit = {
  * What each saved Summon and Claim may have put in the account, by payment
  * id. Home sees such a credit only as the balance going up.
  */
-export function savedCredits(kit: Kit | null): Map<string, SavedCredit> {
+export function savedCredits(
+  kit: Kit | null,
+  genesisHash: string | null = defaultGenesisHash(buildNetwork.chainId),
+): Map<string, SavedCredit> {
   const credits = new Map<string, SavedCredit>();
   for (const id of savedIds(kit)) {
     const record = kit ? recordOf(kit, id) : null;
@@ -140,7 +153,7 @@ export function savedCredits(kit: Kit | null): Map<string, SavedCredit> {
       (details.kind !== 'summon' && details.kind !== 'claim') ||
       !/^[0-9]+$/.test(details.amountWei) ||
       // A credit on another chain explains nothing in this one's balance.
-      onOtherChain(record)
+      onOtherChain(record, buildNetwork.chainId, genesisHash)
     ) {
       continue;
     }
